@@ -559,7 +559,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.29';
+const APP_VERSION = '1.0.30';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -813,14 +813,24 @@ let deployStart = null, deployTick = null, deployTimer = null, wasDeploying = fa
 async function checkDeploy() {
   clearTimeout(deployTimer);
   if (!repo || document.visibilityState !== 'visible' || !navigator.onLine) { deployTimer = setTimeout(checkDeploy, 90_000); return; }
-  let active = null;
+  let active = null, retryAt = 0;
   try {
-    // ETag로 '바뀐 게 없음(304)' 응답을 받으면 GitHub 요청 한도에서 빠지지 않아서 자주 확인해도 됨
+    // ETag(앱을 다시 열어도 유지)로 '바뀐 게 없음(304)' 응답을 받으면 GitHub 요청 한도(시간당 60회)에서 빠지지 않음
+    const saved = JSON.parse(localStorage.getItem('writer.deployCache') || 'null');
+    if (saved && !deployEtag) { deployEtag = saved.etag; deployLast = saved.last; }
     const r = await fetch(`https://api.github.com/repos/${repo}/actions/runs?per_page=5`, { cache: 'no-store',
       headers: deployEtag ? { 'If-None-Match': deployEtag } : {} });
     if (r.status === 304) active = deployLast;
-    else if (r.ok) { deployEtag = r.headers.get('ETag'); deployLast = (await r.json()).workflow_runs?.find(w => ['queued', 'in_progress', 'waiting', 'requested', 'pending'].includes(w.status)) || null; active = deployLast; }
+    else if (r.ok) {
+      deployEtag = r.headers.get('ETag');
+      deployLast = (await r.json()).workflow_runs?.find(w => ['queued', 'in_progress', 'waiting', 'requested', 'pending'].includes(w.status)) || null;
+      active = deployLast;
+      localStorage.setItem('writer.deployCache', JSON.stringify({ etag: deployEtag, last: deployLast && { status: deployLast.status, run_started_at: deployLast.run_started_at, created_at: deployLast.created_at, head_sha: deployLast.head_sha } }));
+    } else if (r.status === 403 || r.status === 429) {
+      retryAt = Number(r.headers.get('x-ratelimit-reset')) * 1000 || Date.now() + 600_000; // 한도 초과면 풀릴 때까지 쉼
+    }
   } catch {}
+  if (retryAt) { $('#deploy').hidden = true; clearInterval(deployTick); deployTimer = setTimeout(checkDeploy, Math.max(60_000, retryAt - Date.now() + 2000)); return; }
   const el2 = $('#deploy');
   if (active) {
     deployStart = Date.parse(active.run_started_at || active.created_at) || Date.now();
@@ -838,7 +848,7 @@ async function checkDeploy() {
   } else {
     clearInterval(deployTick); el2.hidden = true;
     if (wasDeploying) { wasDeploying = false; navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); }
-    deployTimer = setTimeout(checkDeploy, 20_000);
+    deployTimer = setTimeout(checkDeploy, 30_000);
   }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkDeploy(); });
