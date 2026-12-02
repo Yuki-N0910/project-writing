@@ -519,7 +519,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.18';
+const APP_VERSION = '1.0.19';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -579,6 +579,10 @@ async function openSettings() {
       el('p', { text: 'console.anthropic.com에서 발급한 키를 넣으세요. Claude 구독(Max)과 별도로 사용한 만큼 요금이 나가요. 키는 이 기기에만 저장돼요.' }),
     ),
     el('div', { class: 'section' },
+      el('label', {}, '앱 아이콘', iconPicker()),
+      el('p', { text: '홈 화면 아이콘은 홈 화면에서 지웠다가 다시 추가해야 바뀌어요. 지우기 전에 드라이브 연결이나 백업을 먼저 해두세요.' }),
+    ),
+    el('div', { class: 'section' },
       el('label', {}, '테마', themeButtons()),
       el('label', {}, sizeLabel, size),
       el('label', {}, '줄 간격', lh),
@@ -631,6 +635,71 @@ $('#file-import').onchange = async e => {
 
 const THEMES = [['auto', '자동'], ['light', '밝게'], ['dark', '어둡게'], ['black', 'OLED 블랙']];
 const THEME_COLOR = { light: '#fbfaf7', dark: '#1e1e1e', black: '#000000' };
+/* ───────────── 앱 아이콘 ───────────── */
+// 미리 만든 아이콘(색만 다름) + 사진에서 고르기. 고른 아이콘은 탭 아이콘·홈 화면 아이콘·설치 정보에 반영.
+const ICON_PRESETS = [
+  ['graphite', '#1e1e1e', '#e6e6e6', '#4ea1ff'],
+  ['paper', '#f1efea', '#ffffff', '#8a8a8a'],
+  ['black', '#000000', '#d8d8d8', '#d8d8d8'],
+  ['ink', '#1f3a5f', '#f4f1ea', '#f2b84b'],
+  ['forest', '#2f4a3a', '#efeadf', '#c9a86a'],
+  ['rose', '#b4555d', '#fff6f2', '#b4555d'],
+];
+function drawPresetIcon([, bg, page, line], size = 180) {
+  const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d'); const s = size / 512;
+  g.fillStyle = bg; g.fillRect(0, 0, size, size); // 홈 화면이 모서리를 알아서 둥글게 깎음
+  g.fillStyle = page; g.beginPath(); g.roundRect(136 * s, 104 * s, 240 * s, 304 * s, 22 * s); g.fill();
+  g.fillStyle = page === '#ffffff' ? '#c8c4bb' : bg; g.globalAlpha = page === '#ffffff' ? 1 : .55;
+  [[164, 168], [212, 168], [260, 120]].forEach(([y, w]) => { g.beginPath(); g.roundRect(172 * s, y * s, w * s, 16 * s, 8 * s); g.fill(); });
+  g.globalAlpha = 1; g.fillStyle = line; g.beginPath(); g.roundRect(172 * s, 308 * s, 150 * s, 16 * s, 8 * s); g.fill();
+  return c.toDataURL('image/png');
+}
+function currentIcon() {
+  const custom = localStorage.getItem('writer.iconCustom');
+  const id = localStorage.getItem('writer.icon') || 'graphite';
+  if (id === 'custom' && custom) return custom;
+  return drawPresetIcon(ICON_PRESETS.find(p => p[0] === id) || ICON_PRESETS[0]);
+}
+let manifestUrl = null;
+function applyIcon() {
+  const id = localStorage.getItem('writer.icon') || 'graphite';
+  if (id === 'graphite') return; // 기본 아이콘은 파일 그대로
+  const url = currentIcon();
+  document.querySelector('link[rel=apple-touch-icon]').href = url;
+  document.querySelector('link[rel=icon]').href = url;
+  const m = { name: 'Writing something', short_name: 'Writing something', start_url: location.pathname.replace(/index\.html$/, ''),
+    scope: location.pathname.replace(/index\.html$/, ''), display: 'standalone', background_color: '#1e1e1e', theme_color: '#1e1e1e',
+    icons: [{ src: url, sizes: '180x180', type: 'image/png' }] };
+  if (manifestUrl) URL.revokeObjectURL(manifestUrl);
+  manifestUrl = URL.createObjectURL(new Blob([JSON.stringify(m)], { type: 'application/manifest+json' }));
+  document.querySelector('link[rel=manifest]').href = manifestUrl;
+}
+function iconPicker() {
+  const cur = localStorage.getItem('writer.icon') || 'graphite';
+  const box = el('div', { class: 'icon-grid' });
+  const pick = (id, btn) => { localStorage.setItem('writer.icon', id); box.querySelectorAll('.icon-opt').forEach(b => b.classList.toggle('on', b === btn)); applyIcon(); if (id === 'graphite') location.reload(); };
+  ICON_PRESETS.forEach(p => {
+    const b = el('button', { type: 'button', class: 'icon-opt' + (p[0] === cur ? ' on' : ''), 'aria-label': `${p[0]} 아이콘` }, el('img', { src: drawPresetIcon(p, 96), alt: '' }));
+    b.onclick = () => pick(p[0], b); box.append(b);
+  });
+  const custom = localStorage.getItem('writer.iconCustom');
+  const cb = el('button', { type: 'button', class: 'icon-opt add' + (cur === 'custom' ? ' on' : ''), 'aria-label': '사진에서 고르기' });
+  if (custom) cb.append(el('img', { src: custom, alt: '' })); else cb.innerHTML = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 5v10M5 10h10"/></svg>';
+  cb.onclick = () => { if (custom && cur !== 'custom') return pick('custom', cb); $('#icon-file').click(); };
+  box.append(cb);
+  return box;
+}
+$('#icon-file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const img = new Image(); img.src = URL.createObjectURL(f); await img.decode().catch(() => {});
+  const size = 180, c = document.createElement('canvas'); c.width = c.height = size;
+  const m = Math.min(img.naturalWidth, img.naturalHeight);
+  c.getContext('2d').drawImage(img, (img.naturalWidth - m) / 2, (img.naturalHeight - m) / 2, m, m, 0, 0, size, size);
+  localStorage.setItem('writer.iconCustom', c.toDataURL('image/png')); localStorage.setItem('writer.icon', 'custom');
+  URL.revokeObjectURL(img.src); applyIcon();
+  if ($('#modal').open) { $('#modal').close(); openSettings(); }
+};
+
 function applyTheme(t) {
   t = t || localStorage.getItem('writer.theme') || 'auto';
   localStorage.setItem('writer.theme', t);
@@ -752,6 +821,7 @@ addEventListener('keydown', e => {
 async function start() {
   const back = drive.handleRedirect();
   applyTheme();
+  applyIcon();
   applyPrefs();
   navigator.storage?.persist?.().catch(() => {});
   await store.load();
