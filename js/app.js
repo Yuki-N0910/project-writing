@@ -241,6 +241,12 @@ function makeSeg(node, single) {
     focus: () => ta.focus({ preventScroll: true }), isComposing: () => seg.composing,
     getCursor: () => ta.selectionStart, setCursor: p => ta.setSelectionRange(p, p) };
   ta._seg = seg;
+  ta.addEventListener('keydown', e => {
+    if (!isRepeatChar(e) || seg.composing || ta.readOnly) return;
+    e.preventDefault();
+    ta.setRangeText(e.key, ta.selectionStart, ta.selectionEnd, 'end');
+    ta.dispatchEvent(new Event('input'));
+  });
   ta.addEventListener('compositionstart', () => { seg.composing = true; });
   ta.addEventListener('compositionend', () => { seg.composing = false; schedule(seg); });
   ta.addEventListener('input', () => { seg.pending = true; if (!single) resizeSoon(seg); schedule(seg); });
@@ -248,6 +254,10 @@ function makeSeg(node, single) {
   ta.addEventListener('blur', () => flush(seg));
   return seg;
 }
+
+// 아이패드 사파리는 키를 누르고 있으면 반복 신호(repeat)만 보내고 글자는 안 넣는다 → 직접 넣는다.
+// preventDefault로 브라우저 기본 입력을 막으니 원래 반복이 되는 브라우저에서도 두 번 들어가지 않는다.
+const isRepeatChar = e => e.repeat && e.key && [...e.key].length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey;
 
 // 한 문서 편집: CodeMirror (화면에 보이는 줄만 그려서 아주 긴 문서도 안 밀림)
 const cmTheme = EditorView.theme({
@@ -266,7 +276,15 @@ function makeCmSeg(node) {
     if (u.docChanged && seg.loaded && !seg.settingValue) { seg.pending = true; schedule(seg); }
     if (u.focusChanged) { if (u.view.hasFocus) { ui.focused = seg; updateCounts(); } else flush(seg); }
   });
-  const make = doc => EditorState.create({ doc, extensions: [
+  const repeatKeys = EditorView.domEventHandlers({
+    keydown(e, view) {
+      if (!isRepeatChar(e) || view.composing) return false;
+      e.preventDefault();
+      view.dispatch({ ...view.state.replaceSelection(e.key), scrollIntoView: true, userEvent: 'input.type' });
+      return true;
+    },
+  });
+  const make = doc => EditorState.create({ doc, extensions: [repeatKeys,
     history(), drawSelection(), keymap.of([...defaultKeymap, ...historyKeymap]), EditorView.lineWrapping, cmTheme, listener,
     EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' }),
   ] });
