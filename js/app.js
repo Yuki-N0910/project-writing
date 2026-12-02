@@ -559,7 +559,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.27';
+const APP_VERSION = '1.0.28';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -809,7 +809,7 @@ const repo = (() => {
   return m && name ? `${m[1]}/${name}` : null;
 })();
 const fmtElapsed = s => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
-let deployStart = null, deployTick = null, deployTimer = null, wasDeploying = false, deployEtag = null, deployLast = null;
+let deployStart = null, deployTick = null, deployTimer = null, wasDeploying = false, deployEtag = null, deployLast = null, deploySha = null, deployVer = '';
 async function checkDeploy() {
   clearTimeout(deployTimer);
   if (!repo || document.visibilityState !== 'visible' || !navigator.onLine) { deployTimer = setTimeout(checkDeploy, 90_000); return; }
@@ -825,7 +825,13 @@ async function checkDeploy() {
   if (active) {
     deployStart = Date.parse(active.run_started_at || active.created_at) || Date.now();
     wasDeploying = true;
-    const tick = () => { el2.textContent = `Update app... (${fmtElapsed(Math.max(0, Math.round((Date.now() - deployStart) / 1000)))})`; };
+    // 배포 중인 커밋의 version.json을 읽어서 'Update v1.0.28 (12s)'처럼 표시
+    if (active.head_sha && active.head_sha !== deploySha) {
+      deploySha = active.head_sha; deployVer = '';
+      fetch(`https://raw.githubusercontent.com/${repo}/${active.head_sha}/version.json`, { cache: 'no-store' })
+        .then(r => r.ok ? r.json() : null).then(j => { if (j?.version) deployVer = j.version; }).catch(() => {});
+    }
+    const tick = () => { el2.textContent = `Update${deployVer ? ' v' + deployVer : ''} (${fmtElapsed(Math.max(0, Math.round((Date.now() - deployStart) / 1000)))})`; };
     tick(); el2.hidden = false;
     clearInterval(deployTick); deployTick = setInterval(tick, 1000);
     deployTimer = setTimeout(checkDeploy, 10_000);
