@@ -96,12 +96,39 @@ $('#tree').addEventListener('click', e => {
   if (id === TRASH) { toggle(TRASH); return; }
   if (row.dataset.trash) { openTrashMenu(id, row.querySelector('.more') || row); return; }
   const n = store.get(id);
+  if (e.target.closest('[contenteditable=true]')) return;
   if (e.target.closest('[data-more]')) { openRowMenu(id, e.target.closest('[data-more]')); return; }
+  // 이미 선택된 항목의 이름을 한 번 더 누르면 그 자리에서 이름 바꾸기
+  if (e.target.closest('.name') && id === ui.selected) { startRename(row, id); return; }
   if (e.target.closest('.caret') && n.type === 'folder') { toggle(id); return; }
   if (n.type === 'folder' && id === ui.selected) toggle(id);
   select(id);
   if (narrow() && n.type === 'doc') document.body.classList.remove('side-open');
 });
+
+function startRename(row, id) {
+  const name = row.querySelector('.name'); const n = store.get(id);
+  if (!name || !n) return;
+  row.draggable = false;
+  name.contentEditable = 'true';
+  name.focus();
+  const r = document.createRange(); r.selectNodeContents(name);
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  let done = false;
+  const finish = async save => {
+    if (done) return; done = true;
+    name.contentEditable = 'false';
+    const v = name.textContent.trim();
+    if (save && v && v !== n.title) { await store.rename(id, v); refreshTitle(); sync.soon(); }
+    renderTreeSoon();
+  };
+  name.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return; // 한글 조합 중 엔터는 무시
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+  name.addEventListener('blur', () => finish(true), { once: true });
+}
 
 function toggle(id, force) {
   const open = force ?? !ui.expanded.has(id);
@@ -492,7 +519,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.17';
+const APP_VERSION = '1.0.18';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {

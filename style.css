@@ -65,6 +65,8 @@ body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right
 .row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
 .row .cnt { color: var(--muted); font-size: 11px; flex: none; }
 .row .more { opacity: 0; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; color: var(--muted); }
+.row .more svg { width: 11px; height: 11px; } /* 점 세 개는 작게, 누르는 영역은 그대로 */
+.row .name[contenteditable=true] { background: var(--bg); outline: 1.5px solid var(--accent); border-radius: 4px; padding: 1px 4px; margin: -1px -4px; text-overflow: clip; cursor: text; user-select: text; -webkit-user-select: text; }
 @media (pointer: coarse) { .row .more { width: 40px; height: 40px; } }
 .row:hover .more, .row.selected .more { opacity: 1; }
 /* 터치 기기: 선택된 줄에만 ⋯ 표시 (모든 줄에 있으면 산만함) */
