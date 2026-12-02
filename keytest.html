@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>키 반복 테스트</title>
+<style>
+  body { font: 15px -apple-system, sans-serif; margin: 16px; background: #1e1e1e; color: #e6e6e6; }
+  h3 { margin: 18px 0 6px; font-size: 15px; }
+  textarea, .ce { display: block; width: 100%; height: 70px; font-size: 18px; padding: 8px; border: 1px solid #555;
+    border-radius: 8px; background: #111; color: #fff; box-sizing: border-box; }
+  .ce { overflow: auto; outline: none; }
+  #log { font: 12px ui-monospace, monospace; white-space: pre; background: #111; border-radius: 8px; padding: 8px;
+    height: 46vh; overflow: auto; margin-top: 12px; }
+  .sum { font-size: 14px; margin-top: 8px; color: #8fd18f; }
+  button { font: inherit; padding: 6px 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<p>아래 두 칸에 각각, 영어 키(예: a)와 한글 키(예: ㅏ)를 <b>2초 정도 꾹 누르고</b> 떼 보세요. 끝나면 이 화면을 캡처해서 보내주세요.</p>
+<h3>① 일반 입력칸 (textarea)</h3>
+<textarea id="ta" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+<h3>② 앱 편집기 방식 (contenteditable)</h3>
+<div class="ce" id="ce" contenteditable="true" autocapitalize="off" spellcheck="false"></div>
+<div class="sum" id="sum"></div>
+<button id="clear">기록 지우기</button>
+<div id="log"></div>
+<script>
+const log = document.getElementById('log');
+const stats = {};
+let t0 = performance.now();
+function add(where, e, extra = '') {
+  const t = ((performance.now() - t0) / 1000).toFixed(2);
+  log.textContent = `${t}s ${where} ${e.type.padEnd(17)} key=${JSON.stringify(e.key ?? '')} code=${e.code ?? ''} rep=${e.repeat ?? ''} comp=${e.isComposing ?? ''} ${extra}\n` + log.textContent.slice(0, 20000);
+  const k = where + ' ' + e.type;
+  stats[k] = (stats[k] || 0) + 1;
+  document.getElementById('sum').textContent = Object.entries(stats).map(([k, v]) => `${k}: ${v}`).join('  ·  ');
+}
+for (const [id, name] of [['ta', '①'], ['ce', '②']]) {
+  const el = document.getElementById(id);
+  for (const type of ['keydown', 'keyup', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend']) {
+    el.addEventListener(type, e => add(name, e, e.data != null ? `data=${JSON.stringify(e.data)} type=${e.inputType ?? ''}` : (e.inputType ? `type=${e.inputType}` : '')));
+  }
+}
+document.getElementById('clear').onclick = () => { log.textContent = ''; for (const k in stats) delete stats[k]; document.getElementById('sum').textContent = ''; t0 = performance.now(); };
+</script>
+</body>
+</html>
