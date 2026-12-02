@@ -8,6 +8,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="글쓰기">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script>try{const t=localStorage.getItem("writer.theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -17,31 +18,30 @@
 <body>
 <div id="app">
   <aside id="sidebar">
-    <div class="side-head">
-      <span class="app-name">글쓰기</span>
-      <button id="btn-trash" class="icon" title="휴지통">🗑</button>
-    </div>
     <div id="tree" role="tree"></div>
     <div class="side-foot">
       <button id="btn-new-doc">＋ 문서</button>
       <button id="btn-new-folder">＋ 폴더</button>
+      <button id="btn-trash" class="icon" title="휴지통">🗑</button>
     </div>
   </aside>
   <main id="main">
-    <header id="topbar">
-      <button id="btn-side" class="icon" title="목록">☰</button>
-      <input id="title" placeholder="제목" autocomplete="off" spellcheck="false">
-      <button id="sync-chip" class="chip" title="동기화"></button>
-      <button id="btn-settings" class="icon" title="설정">⚙︎</button>
-    </header>
     <section id="editor-wrap">
-      <div id="empty" class="empty">왼쪽 목록에서 문서를 고르거나 새 문서를 만드세요.</div>
+      <div id="empty" class="empty">목록에서 문서를 고르거나 새 문서를 만드세요.</div>
       <div id="editor"></div>
     </section>
-    <footer id="statusbar">
-      <span id="count-doc"></span>
-      <span id="count-total"></span>
-      <span id="save-state"></span>
+    <footer id="bottombar">
+      <div id="statusbar">
+        <span id="count-doc"></span>
+        <span id="count-total"></span>
+        <span id="save-state"></span>
+      </div>
+      <div id="toolbar">
+        <button id="btn-side" class="icon" title="목록">☰</button>
+        <input id="title" placeholder="제목" autocomplete="off" spellcheck="false">
+        <button id="sync-chip" class="chip" title="동기화"></button>
+        <button id="btn-settings" class="icon" title="설정">⚙︎</button>
+      </div>
     </footer>
   </main>
 </div>

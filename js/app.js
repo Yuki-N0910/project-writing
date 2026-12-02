@@ -116,7 +116,8 @@ function openMenu(anchor, items) {
   m.hidden = false;
   const r = anchor.getBoundingClientRect();
   const mh = m.offsetHeight, mw = m.offsetWidth;
-  m.style.top = Math.min(r.bottom + 4, innerHeight - mh - 8) + 'px';
+  // 아래쪽 버튼이면 위로 펼침
+  m.style.top = (r.bottom + mh + 8 > innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + 'px';
   m.style.left = Math.max(8, Math.min(r.right - mw, innerWidth - mw - 8)) + 'px';
   setTimeout(() => document.addEventListener('pointerdown', outside, { once: true }), 0);
 }
@@ -479,6 +480,7 @@ async function openSettings() {
         } })),
     ),
     el('div', { class: 'section' },
+      el('label', {}, '테마', themeButtons()),
       el('label', {}, '글자 크기', size),
       el('label', {}, '줄 간격', lh),
     ),
@@ -504,6 +506,26 @@ $('#file-import').onchange = async e => {
     toggle(top.id, true); select(top.id); sync.soon();
   } catch (err) { confirmBox('가져오기 실패', String(err.message || err)); }
 };
+
+const THEMES = [['auto', '자동'], ['light', '밝게'], ['dark', '어둡게'], ['black', 'OLED 블랙']];
+const THEME_COLOR = { light: '#fbfaf7', dark: '#1e1e1e', black: '#000000' };
+function applyTheme(t) {
+  t = t || localStorage.getItem('writer.theme') || 'auto';
+  localStorage.setItem('writer.theme', t);
+  if (t === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+  const eff = t === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : t;
+  document.querySelector('meta[name=theme-color]').setAttribute('content', THEME_COLOR[eff]);
+}
+function themeButtons() {
+  const cur = localStorage.getItem('writer.theme') || 'auto';
+  const box = el('div', { class: 'seg-btns' });
+  box.append(...THEMES.map(([v, label]) => el('button', { type: 'button', class: v === cur ? 'on' : '', text: label, onclick: () => {
+    applyTheme(v); box.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.textContent === label));
+  } })));
+  return box;
+}
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme());
 
 function applyPrefs({ fontSize, lineHeight } = {}) {
   if (fontSize) localStorage.setItem('writer.fontSize', fontSize);
@@ -536,6 +558,7 @@ addEventListener('keydown', e => {
 });
 
 async function start() {
+  applyTheme();
   applyPrefs();
   navigator.storage?.persist?.().catch(() => {});
   await store.load();
