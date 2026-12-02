@@ -237,6 +237,7 @@ async function prefetch() {
   await Promise.all([worker(), worker(), worker(), worker()]);
 }
 
+const checked = new Map();
 export const sync = {
   status: () => status,
   onStatus(fn) { statusListeners.add(fn); fn(status); return () => statusListeners.delete(fn); },
@@ -253,6 +254,40 @@ export const sync = {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.run(); });
     setInterval(() => { if (document.visibilityState === 'visible') this.run(); }, 15_000); // 다른 기기 변경을 빨리 받음
     if (!drive.hasValidToken()) setStatus(localStorage.getItem('writer.clientId') ? 'auth' : 'local');
+  },
+
+  // 글을 쓰려고 커서를 대는 순간: 그 문서 하나만 드라이브 버전을 확인하고, 바뀌었으면 최신본을 받음.
+  // 확인하는 사이 친 글자가 있으면 먼저 저장한 뒤 세 갈래 비교(마지막 동기화본·내 것·드라이브 것)로 합침.
+  async checkOne(id) {
+    if (!localStorage.getItem('writer.clientId') || !drive.hasValidToken() || !navigator.onLine || running) return;
+    const n = store.get(id);
+    if (!n || n.type !== 'doc' || n.deleted || !n.remoteId) return;
+    const now = Date.now();
+    if (now - (checked.get(id) || 0) < 3000) return; // 같은 문서를 연달아 확인하지 않음
+    checked.set(id, now);
+    try {
+      const f = await drive.getMeta(n.remoteId);
+      if (!f || f.trashed || f.version === n.remoteVersion || running) return;
+      const remoteText = await drive.download(n.remoteId);
+      if (running || f.version === n.remoteVersion) return;
+      if (this.beforeRun) await this.beforeRun(); // 확인하는 사이 친 글자를 먼저 저장
+      const p = f.appProperties || {};
+      const remoteTitle = f.name.replace(/\.txt$/, '');
+      if (!n.dirty) {
+        n.title = remoteTitle; await db.setMeta('btitle:' + n.id, remoteTitle);
+        n.chars = Number(p.chars) || n.chars; n.remoteVersion = f.version; n.hasContent = true;
+        await store.applyRemote(n, remoteText); await setBase(n.id, remoteText);
+        store.notify('remote', n.id); store.notify('tree');
+      } else {
+        const mine = await db.getContent(n.id);
+        await resolve(n, remoteText, mine ?? '', p.editor);
+        if (remoteTitle !== n.title && n.title === (await db.getMeta('btitle:' + n.id))) { n.title = remoteTitle; await db.setMeta('btitle:' + n.id, remoteTitle); }
+        n.remoteVersion = f.version;
+        await store.applyRemote(n);
+        store.notify('tree');
+        this.soon(500); // 합친 결과를 올림
+      }
+    } catch (e) { console.warn('문서 확인 실패', e); }
   },
 
   // 편집 후 몇 초 뒤에 몰아서 동기화

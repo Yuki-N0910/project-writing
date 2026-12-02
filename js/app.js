@@ -453,7 +453,7 @@ function makeCmSeg(node) {
   const seg = { id: node.id, el: host, timer: null, loaded: false, pending: false, single: true, view: null };
   const listener = EditorView.updateListener.of(u => {
     if (u.docChanged && seg.loaded && !seg.settingValue) { seg.pending = true; schedule(seg); if (seg === ui.focused || ui.segs.length === 1) updateCounts(); }
-    if (u.focusChanged) { if (u.view.hasFocus) { ui.focused = seg; updateCounts(); } else flush(seg); }
+    if (u.focusChanged) { if (u.view.hasFocus) { ui.focused = seg; updateCounts(); sync.checkOne(seg.id); } else flush(seg); }
   });
   const repeatKeys = EditorView.domEventHandlers({
     keydown(e, view) {
@@ -642,7 +642,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.55';
+const APP_VERSION = '1.0.56';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
