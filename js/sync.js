@@ -1,6 +1,6 @@
 // 기기 저장소 <-> 원격(드라이브) 동기화.
 // 원칙: 어떤 경우에도 한쪽 내용을 조용히 버리지 않는다. 충돌하면 양쪽을 다 남긴다.
-import { store, uid, countChars } from './store.js';
+import { store, uid, countChars, deviceName } from './store.js';
 import { db } from './db.js';
 import { drive, AuthError } from './drive.js';
 
@@ -18,11 +18,51 @@ function setStatus(state, detail = '') {
 const fileName = n => (n.type === 'doc' ? `${n.title}.txt` : n.title);
 const stamp = () => new Date().toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-async function conflictCopy(local, remoteText) {
-  // 다른 기기에서 바뀐 내용을 형제 문서로 보존 (내 쪽은 그대로 둔다)
-  const copy = await store.create('doc', local.parentId, `${local.title} (다른 기기 버전 ${stamp()})`, { afterId: local.id });
+async function conflictCopy(local, remoteText, editor) {
+  // 양쪽에서 같은 부분을 다르게 고친 경우에만: 다른 기기 내용을 형제 문서로 보존 (내 쪽은 그대로 둔다)
+  const who = editor || '다른 기기';
+  const copy = await store.create('doc', local.parentId, `${local.title} (${who} 버전 ${stamp()})`, { afterId: local.id });
+  copy.origin = who; await store.save(copy, { silent: true });
   await store.setText(copy.id, remoteText);
   return copy;
+}
+
+// 마지막으로 드라이브와 맞춘 본문(기준본). 이걸 기준으로 '누가 실제로 본문을 바꿨는지' 판단한다.
+const getBase = id => db.getMeta('base:' + id);
+const setBase = (id, text) => db.setMeta('base:' + id, text);
+
+// 양쪽이 다 바뀐 것처럼 보일 때 진짜 충돌인지 가림
+//  - 내용이 같음 → 충돌 아님
+//  - 드라이브 쪽 본문은 기준본 그대로(제목·순서만 바뀜) → 내 것 유지
+//  - 내 본문은 기준본 그대로 → 드라이브 것 받기
+//  - 문단 단위로 서로 다른 곳을 고쳤으면 → 자동으로 합침
+//  - 같은 곳을 다르게 고쳤을 때만 → 사본
+async function resolve(node, remoteText, mine, editor) {
+  if (remoteText === mine) return 'same';
+  const base = await getBase(node.id);
+  if (base != null && remoteText === base) return 'mine';
+  if (base != null && mine === base) { await store.applyRemote(node, remoteText); await setBase(node.id, remoteText); store.notify('remote', node.id); return 'theirs'; }
+  if (base != null) {
+    const merged = merge3(base, mine, remoteText);
+    if (merged != null) { await store.applyRemote(node, merged); node.dirty = true; await store.applyRemote(node); store.notify('remote', node.id); return 'merged'; }
+  }
+  await conflictCopy(node, remoteText, editor);
+  return 'copy';
+}
+
+// 문단(줄) 단위 3자 합치기: 두 쪽이 기준본의 서로 다른 구간을 고쳤으면 합치고, 겹치면 null
+function merge3(base, a, b) {
+  const B = base.split('\n');
+  const region = X => {
+    let s = 0; while (s < B.length && s < X.length && B[s] === X[s]) s++;
+    let e = 0; while (e < B.length - s && e < X.length - s && B[B.length - 1 - e] === X[X.length - 1 - e]) e++;
+    return { start: s, end: B.length - e, mid: X.slice(s, X.length - e) }; // 기준본의 [start,end)를 mid로 바꿈
+  };
+  const ra = region(a.split('\n')), rb = region(b.split('\n'));
+  const [first, second] = ra.start <= rb.start ? [ra, rb] : [rb, ra];
+  const overlap = first.end > second.start || (first.start === second.start && first.end === second.end);
+  if (overlap) return null;
+  return [...B.slice(0, first.start), ...first.mid, ...B.slice(first.end, second.start), ...second.mid, ...B.slice(second.end)].join('\n');
 }
 
 async function pull(rootId) {
@@ -56,6 +96,7 @@ async function pull(rootId) {
     if (!local.dirty) {
       local.title = local.type === 'folder' ? f.name : f.name.replace(/\.txt$/, '');
       local.order = Number(p.order) || local.order;
+      await db.setMeta('btitle:' + local.id, local.title);
       local.chars = Number(p.chars) || local.chars;
       local.remoteVersion = f.version;
       if (local.type === 'doc') { local.hasContent = false; await store.dropLocalContent(local.id); }
@@ -66,8 +107,11 @@ async function pull(rootId) {
       if (local.type === 'doc') {
         const remoteText = await drive.download(f.id);
         const mine = await db.getContent(local.id);
-        if (remoteText !== mine) await conflictCopy(local, remoteText);
+        await resolve(local, remoteText, mine ?? '', p.editor);
       }
+      // 제목: 내가 안 바꿨고 드라이브 쪽만 바뀌었으면 드라이브 제목을 받음
+      const remoteTitle = local.type === 'folder' ? f.name : f.name.replace(/\.txt$/, '');
+      if (remoteTitle !== local.title && local.title === (await db.getMeta('btitle:' + local.id))) { local.title = remoteTitle; await db.setMeta('btitle:' + local.id, remoteTitle); }
       local.remoteVersion = f.version;
       await store.applyRemote(local);
     }
@@ -149,8 +193,8 @@ async function push(rootId) {
     }
     const parentRemote = n.parentId ? store.get(n.parentId)?.remoteId : rootId;
     if (!parentRemote) continue; // 부모가 아직 안 올라감: 다음 동기화 때
-    const props = { lid: n.id, type: n.type, order: String(n.order), chars: String(n.chars || 0), origin: n.origin || '', created: String(n.createdAt || '') };
-    const text = n.type === 'doc' && n.hasContent ? (await db.getContent(n.id)) ?? '' : undefined;
+    const props = { lid: n.id, type: n.type, order: String(n.order), chars: String(n.chars || 0), origin: n.origin || '', created: String(n.createdAt || ''), editor: deviceName() };
+    let text = n.type === 'doc' && n.hasContent ? (await db.getContent(n.id)) ?? '' : undefined;
     let r;
     if (!n.remoteId) {
       r = await drive.create({ name: fileName(n), parent: parentRemote, isFolder: n.type === 'folder', props, text });
@@ -159,7 +203,8 @@ async function push(rootId) {
       const meta = await drive.getMeta(n.remoteId);
       if (meta.version !== n.remoteVersion && n.type === 'doc' && !meta.trashed) {
         const remoteText = await drive.download(n.remoteId);
-        if (remoteText !== text) await conflictCopy(n, remoteText);
+        const how = await resolve(n, remoteText, text ?? '', meta.appProperties?.editor);
+        if (how === 'theirs' || how === 'merged') text = (await db.getContent(n.id)) ?? text;
       }
       r = await drive.update(n.remoteId, {
         name: fileName(n), props, trashed: false, text,
@@ -167,6 +212,8 @@ async function push(rootId) {
       });
     }
     n.remoteVersion = r.version;
+    if (text !== undefined) await setBase(n.id, text);
+    await db.setMeta('btitle:' + n.id, n.title);
     if (n.updatedAt === startedAt) n.dirty = false; // 올리는 중에 또 고쳤으면 다음에 다시 올림
     await store.applyRemote(n);
   }
@@ -192,17 +239,19 @@ export const sync = {
   init() {
     store.setRemoteFetcher(async n => {
       if (!drive.hasValidToken()) return null;
-      return drive.download(n.remoteId);
+      const t = await drive.download(n.remoteId);
+      await setBase(n.id, t);
+      return t;
     });
     window.addEventListener('online', () => this.run());
     window.addEventListener('offline', () => setStatus('offline'));
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.run(); });
-    setInterval(() => this.run(), 60_000);
+    setInterval(() => { if (document.visibilityState === 'visible') this.run(); }, 15_000); // 다른 기기 변경을 빨리 받음
     if (!drive.hasValidToken()) setStatus(localStorage.getItem('writer.clientId') ? 'auth' : 'local');
   },
 
   // 편집 후 몇 초 뒤에 몰아서 동기화
-  soon(ms = 4000) { clearTimeout(timer); timer = setTimeout(() => this.run(), ms); },
+  soon(ms = 1500) { clearTimeout(timer); timer = setTimeout(() => this.run(), ms); },
 
   async run() {
     if (!localStorage.getItem('writer.clientId')) { setStatus('local'); return; }
