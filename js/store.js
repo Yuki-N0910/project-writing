@@ -1,0 +1,247 @@
+// 원고 트리와 본문을 관리한다. UI는 이것만 알고, 저장 위치(기기/드라이브)는 몰라도 된다.
+import { db } from './db.js';
+
+const listeners = new Set();
+const nodes = new Map();
+let remoteFetcher = null; // 기기에 본문이 없을 때 원격에서 받아오는 함수 (sync.js가 등록)
+
+export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+export function countChars(text) {
+  if (!text) return { withSpaces: 0, noSpaces: 0 };
+  const noBreaks = text.replace(/\r?\n/g, '');
+  return {
+    withSpaces: [...noBreaks].length,
+    noSpaces: [...text.replace(/\s/g, '')].length,
+  };
+}
+
+function emit(kind, id) { listeners.forEach(fn => fn(kind, id)); }
+
+export const store = {
+  on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  setRemoteFetcher(fn) { remoteFetcher = fn; },
+
+  async load() {
+    nodes.clear();
+    (await db.allNodes()).forEach(n => nodes.set(n.id, n));
+    // 30일 지난 휴지통 항목 정리 (원격에 반영된 것만)
+    const cutoff = Date.now() - 30 * 864e5;
+    for (const n of nodes.values()) {
+      if (n.deleted && !n.dirty && n.deletedAt && n.deletedAt < cutoff) await this.purge(n.id);
+    }
+  },
+
+  get: id => nodes.get(id),
+  all: () => [...nodes.values()],
+
+  children(parentId, { includeDeleted = false } = {}) {
+    const out = [];
+    for (const n of nodes.values()) {
+      if (n.parentId === parentId && (includeDeleted || !n.deleted)) out.push(n);
+    }
+    return out.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+  },
+
+  // 폴더 안의 모든 문서를 바인더 순서대로 (이어보기용)
+  descendantsDocs(id) {
+    const out = [];
+    const walk = pid => {
+      for (const c of this.children(pid)) {
+        if (c.type === 'doc') out.push(c);
+        walk(c.id);
+      }
+    };
+    const n = nodes.get(id);
+    if (n && n.type === 'doc') return [n];
+    walk(id);
+    return out;
+  },
+
+  trash() {
+    // 부모가 휴지통에 없는 최상위 삭제 항목만
+    return [...nodes.values()].filter(n => n.deleted && !(n.parentId && nodes.get(n.parentId)?.deleted))
+      .sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
+  },
+
+  async save(node, { silent = false, markDirty = true } = {}) {
+    if (markDirty) { node.dirty = true; node.updatedAt = Date.now(); }
+    nodes.set(node.id, node);
+    await db.putNode(node);
+    if (!silent) emit('tree', node.id);
+  },
+
+  async create(type, parentId, title, { afterId = null } = {}) {
+    const siblings = this.children(parentId);
+    let order;
+    if (afterId) {
+      const i = siblings.findIndex(s => s.id === afterId);
+      const a = siblings[i]?.order ?? 0;
+      const b = siblings[i + 1]?.order;
+      order = b === undefined ? a + 1 : (a + b) / 2;
+    } else {
+      order = siblings.length ? siblings[siblings.length - 1].order + 1 : 1;
+    }
+    const node = {
+      id: uid(), parentId, type, title: title || (type === 'folder' ? '새 폴더' : '새 문서'),
+      order, updatedAt: Date.now(), dirty: true, deleted: false,
+      remoteId: null, remoteVersion: null, chars: 0, hasContent: type === 'doc',
+    };
+    nodes.set(node.id, node);
+    if (type === 'doc') await db.putNodeAndContent(node, '');
+    else await db.putNode(node);
+    emit('tree', node.id);
+    return node;
+  },
+
+  async rename(id, title) {
+    const n = nodes.get(id); if (!n) return;
+    n.title = title.trim() || n.title;
+    await this.save(n);
+  },
+
+  async move(id, newParentId, index) {
+    const n = nodes.get(id); if (!n) return;
+    // 자기 자신이나 자손 밑으로는 못 옮김
+    for (let p = newParentId; p; p = nodes.get(p)?.parentId) if (p === id) return;
+    const sibs = this.children(newParentId).filter(s => s.id !== id);
+    index = Math.max(0, Math.min(index ?? sibs.length, sibs.length));
+    const before = sibs[index - 1]?.order, after = sibs[index]?.order;
+    n.order = before === undefined && after === undefined ? 1
+      : before === undefined ? after - 1
+      : after === undefined ? before + 1
+      : (before + after) / 2;
+    n.parentId = newParentId;
+    await this.save(n);
+  },
+
+  async shift(id, dir) {
+    const n = nodes.get(id); if (!n) return;
+    const sibs = this.children(n.parentId);
+    const i = sibs.findIndex(s => s.id === id);
+    const j = i + dir;
+    if (j < 0 || j >= sibs.length) return;
+    const other = sibs[j];
+    [n.order, other.order] = [other.order, n.order];
+    if (n.order === other.order) n.order += dir * 0.5;
+    await this.save(other, { silent: true });
+    await this.save(n);
+  },
+
+  async remove(id) {
+    const now = Date.now();
+    const mark = async n => {
+      n.deleted = true; n.deletedAt = now;
+      await this.save(n, { silent: true });
+      for (const c of this.children(n.id)) await mark(c);
+    };
+    const n = nodes.get(id); if (!n) return;
+    await mark(n);
+    emit('tree', id);
+  },
+
+  async restore(id) {
+    const un = async n => {
+      n.deleted = false; n.deletedAt = null;
+      await this.save(n, { silent: true });
+      for (const c of this.children(n.id, { includeDeleted: true })) await un(c);
+    };
+    const n = nodes.get(id); if (!n) return;
+    // 부모가 없어졌으면 최상위로
+    if (n.parentId && (!nodes.get(n.parentId) || nodes.get(n.parentId).deleted)) n.parentId = null;
+    await un(n);
+    emit('tree', id);
+  },
+
+  async purge(id) {
+    for (const c of this.children(id, { includeDeleted: true })) await this.purge(c.id);
+    nodes.delete(id);
+    await db.deleteNode(id);
+    await db.deleteContent(id);
+  },
+
+  async getText(id) {
+    const n = nodes.get(id);
+    let text = await db.getContent(id);
+    if (text === null && n && n.remoteId && remoteFetcher) {
+      text = await remoteFetcher(n);
+      if (text !== null) {
+        n.hasContent = true;
+        n.chars = countChars(text).withSpaces;
+        await db.putNodeAndContent(n, text);
+      }
+    }
+    return text ?? '';
+  },
+
+  async setText(id, text) {
+    const n = nodes.get(id); if (!n) return;
+    n.dirty = true; n.updatedAt = Date.now(); n.hasContent = true;
+    n.chars = countChars(text).withSpaces;
+    await db.putNodeAndContent(n, text);
+    emit('content', id);
+  },
+
+  // 동기화 엔진 전용: dirty 표시 없이 원격 상태 반영
+  async applyRemote(node, text) {
+    nodes.set(node.id, node);
+    if (text !== undefined) await db.putNodeAndContent(node, text);
+    else await db.putNode(node);
+  },
+  async dropLocalContent(id) { await db.deleteContent(id); },
+  notify(kind = 'tree', id = null) { emit(kind, id); },
+
+  folderChars(id) {
+    let sum = 0;
+    for (const d of this.descendantsDocs(id)) sum += d.chars || 0;
+    return sum;
+  },
+
+  dirtyCount() { let c = 0; for (const n of nodes.values()) if (n.dirty) c++; return c; },
+
+  // 백업: 앱이 없어도 읽을 수 있는 JSON
+  async exportBackup() {
+    const contents = new Map((await db.allContent()).map(c => [c.id, c.text]));
+    return {
+      app: 'writer', version: 1, exportedAt: new Date().toISOString(),
+      nodes: this.all().filter(n => !n.deleted).map(n => ({
+        id: n.id, parentId: n.parentId, type: n.type, title: n.title, order: n.order,
+        text: n.type === 'doc' ? (contents.get(n.id) ?? null) : undefined,
+      })),
+    };
+  },
+
+  async importBackup(data, { parentTitle } = {}) {
+    if (!data || data.app !== 'writer' || !Array.isArray(data.nodes)) throw new Error('백업 파일 형식이 아닙니다');
+    // 기존 원고를 건드리지 않도록 새 폴더 아래에 새 id로 가져온다
+    const top = await this.create('folder', null, parentTitle || `가져온 백업 ${new Date().toLocaleString('ko-KR')}`);
+    const idMap = new Map();
+    const pending = [...data.nodes];
+    let guard = 0;
+    while (pending.length && guard++ < 100000) {
+      const n = pending.shift();
+      const parent = n.parentId == null ? top.id : idMap.get(n.parentId);
+      if (n.parentId != null && !parent) { pending.push(n); continue; }
+      const created = await this.create(n.type, parent, n.title);
+      created.order = n.order; await this.save(created, { silent: true });
+      if (n.type === 'doc' && n.text) await this.setText(created.id, n.text);
+      idMap.set(n.id, created.id);
+    }
+    emit('tree', top.id);
+    return top;
+  },
+
+  async exportPlainText(rootId) {
+    const parts = [];
+    const walk = async (pid, depth) => {
+      for (const c of this.children(pid)) {
+        if (c.type === 'folder') { parts.push(`${'#'.repeat(Math.min(depth + 1, 6))} ${c.title}\n`); await walk(c.id, depth + 1); }
+        else { parts.push(`${'#'.repeat(Math.min(depth + 1, 6))} ${c.title}\n\n${await this.getText(c.id)}\n`); }
+      }
+    };
+    const root = rootId ? nodes.get(rootId) : null;
+    if (root && root.type === 'doc') return `# ${root.title}\n\n${await this.getText(root.id)}\n`;
+    await walk(rootId ?? null, 0);
+    return parts.join('\n');
+  },
+};

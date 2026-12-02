@@ -1,0 +1,565 @@
+import { store, countChars } from './store.js';
+import { sync } from './sync.js';
+import { drive } from './drive.js';
+import { EditorView, EditorState, keymap, drawSelection, history, historyKeymap, defaultKeymap } from './vendor-cm.js';
+
+const $ = s => document.querySelector(s);
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'text') e.textContent = v;
+    else e.setAttribute(k, v);
+  }
+  kids.flat().forEach(k => k != null && e.append(k));
+  return e;
+};
+const fmt = n => n.toLocaleString('ko-KR');
+const narrow = () => matchMedia('(max-width: 899px)').matches;
+
+const ui = {
+  selected: localStorage.getItem('writer.selected') || null,
+  expanded: new Set(JSON.parse(localStorage.getItem('writer.expanded') || '[]')),
+  segs: [],      // 지금 편집기에 열린 문서들
+  focused: null, // 커서가 있는 문서
+};
+
+/* ───────────── 트리 ───────────── */
+let treeQueued = false;
+function renderTreeSoon() {
+  if (treeQueued) return;
+  treeQueued = true;
+  requestAnimationFrame(() => { treeQueued = false; renderTree(); });
+}
+
+function renderTree() {
+  const tree = $('#tree');
+  const scroll = tree.scrollTop;
+  const frag = document.createDocumentFragment();
+  const walk = (pid, depth) => {
+    for (const n of store.children(pid)) {
+      const isFolder = n.type === 'folder';
+      const open = ui.expanded.has(n.id);
+      const row = el('div', { class: 'row' + (n.id === ui.selected ? ' selected' : ''), role: 'treeitem', 'data-id': n.id, draggable: 'true' },
+        el('span', { class: 'caret', text: isFolder ? (open ? '▾' : '▸') : '' }),
+        el('span', { class: 'ico', text: isFolder ? '📁' : '📄' }),
+        el('span', { class: 'name', text: n.title }),
+        n.dirty && localStorage.getItem('writer.clientId') ? el('span', { class: 'dot', title: '아직 드라이브에 안 올라감' }) : null,
+        el('span', { class: 'cnt', text: isFolder ? '' : (n.chars ? fmt(n.chars) : '') }),
+        el('button', { class: 'more', text: '⋯', 'data-more': '1', title: '메뉴' }),
+      );
+      row.style.paddingLeft = (4 + depth * 16) + 'px';
+      frag.append(row);
+      if (isFolder && open) walk(n.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  tree.replaceChildren(frag);
+  tree.scrollTop = scroll;
+}
+
+$('#tree').addEventListener('click', e => {
+  const row = e.target.closest('.row'); if (!row) return;
+  const id = row.dataset.id; const n = store.get(id);
+  if (e.target.closest('[data-more]')) { openRowMenu(id, e.target.closest('[data-more]')); return; }
+  if (e.target.classList.contains('caret') && n.type === 'folder') { toggle(id); return; }
+  if (n.type === 'folder' && id === ui.selected) toggle(id);
+  select(id);
+  if (narrow() && n.type === 'doc') document.body.classList.remove('side-open');
+});
+
+function toggle(id, force) {
+  const open = force ?? !ui.expanded.has(id);
+  open ? ui.expanded.add(id) : ui.expanded.delete(id);
+  localStorage.setItem('writer.expanded', JSON.stringify([...ui.expanded]));
+  renderTreeSoon();
+}
+
+// 데스크톱 끌어서 옮기기
+let dragId = null;
+$('#tree').addEventListener('dragstart', e => { dragId = e.target.closest('.row')?.dataset.id; e.dataTransfer.effectAllowed = 'move'; });
+$('#tree').addEventListener('dragover', e => {
+  const row = e.target.closest('.row'); if (!row || !dragId) return;
+  e.preventDefault();
+  document.querySelectorAll('.drop-into').forEach(r => r.classList.remove('drop-into'));
+  const n = store.get(row.dataset.id);
+  const r = row.getBoundingClientRect(); const y = (e.clientY - r.top) / r.height;
+  row.dataset.pos = n.type === 'folder' && y > .25 && y < .75 ? 'into' : y < .5 ? 'before' : 'after';
+  if (row.dataset.pos === 'into') row.classList.add('drop-into');
+  row.style.boxShadow = row.dataset.pos === 'before' ? 'inset 0 2px 0 var(--accent)' : row.dataset.pos === 'after' ? 'inset 0 -2px 0 var(--accent)' : '';
+});
+$('#tree').addEventListener('dragleave', e => { const row = e.target.closest('.row'); if (row) { row.style.boxShadow = ''; row.classList.remove('drop-into'); } });
+$('#tree').addEventListener('drop', async e => {
+  const row = e.target.closest('.row'); if (!row || !dragId) return;
+  e.preventDefault();
+  const target = store.get(row.dataset.id); const pos = row.dataset.pos;
+  if (target.id !== dragId) {
+    if (pos === 'into') { await store.move(dragId, target.id); toggle(target.id, true); }
+    else {
+      const sibs = store.children(target.parentId).filter(s => s.id !== dragId);
+      const i = sibs.findIndex(s => s.id === target.id);
+      await store.move(dragId, target.parentId, pos === 'before' ? i : i + 1);
+    }
+    sync.soon();
+  }
+  dragId = null; renderTreeSoon();
+});
+
+/* ───────────── 메뉴 / 모달 ───────────── */
+function openMenu(anchor, items) {
+  const m = $('#menu');
+  m.replaceChildren(...items.map(it => it === '-' ? el('hr') : el('button', {
+    class: it.danger ? 'danger' : '', text: it.label,
+    onclick: () => { closeMenu(); it.run(); },
+  })));
+  m.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const mh = m.offsetHeight, mw = m.offsetWidth;
+  m.style.top = Math.min(r.bottom + 4, innerHeight - mh - 8) + 'px';
+  m.style.left = Math.max(8, Math.min(r.right - mw, innerWidth - mw - 8)) + 'px';
+  setTimeout(() => document.addEventListener('pointerdown', outside, { once: true }), 0);
+}
+function outside(e) { if (!$('#menu').contains(e.target)) closeMenu(); else document.addEventListener('pointerdown', outside, { once: true }); }
+function closeMenu() { $('#menu').hidden = true; }
+
+function modal(build) {
+  return new Promise(resolve => {
+    const d = $('#modal'); const f = $('#modal-form');
+    const done = v => { d.close(); resolve(v); };
+    f.replaceChildren(...build(done));
+    d.onclose = () => resolve(undefined);
+    d.showModal();
+    const inp = f.querySelector('input[type=text]'); if (inp) { inp.focus(); inp.select(); }
+  });
+}
+function ask(title, value = '', okLabel = '확인') {
+  return modal(done => {
+    const inp = el('input', { type: 'text', value });
+    return [el('h3', { text: title }), inp, el('div', { class: 'btns' },
+      el('button', { type: 'button', text: '취소', onclick: () => done(null) }),
+      el('button', { class: 'primary', type: 'submit', text: okLabel, onclick: e => { e.preventDefault(); done(inp.value); } }))];
+  });
+}
+function confirmBox(title, text, okLabel = '확인') {
+  return modal(done => [el('h3', { text: title }), el('p', { text }), el('div', { class: 'btns' },
+    el('button', { type: 'button', text: '취소', onclick: () => done(false) }),
+    el('button', { class: 'primary', type: 'submit', text: okLabel, onclick: e => { e.preventDefault(); done(true); } }))]);
+}
+
+function openRowMenu(id, anchor) {
+  const n = store.get(id);
+  const items = [];
+  if (n.type === 'folder') {
+    items.push({ label: '이 폴더에 새 문서', run: () => newNode('doc', id) });
+    items.push({ label: '이 폴더에 새 폴더', run: () => newNode('folder', id) });
+    items.push('-');
+  } else {
+    items.push({ label: '아래에 새 문서', run: () => newNode('doc', n.parentId, id) });
+  }
+  items.push({ label: '이름 바꾸기', run: async () => { const t = await ask('이름 바꾸기', n.title); if (t) { await store.rename(id, t); refreshTitle(); sync.soon(); } } });
+  items.push({ label: '위로', run: async () => { await store.shift(id, -1); sync.soon(); } });
+  items.push({ label: '아래로', run: async () => { await store.shift(id, 1); sync.soon(); } });
+  items.push({ label: '다른 폴더로 이동…', run: () => moveDialog(id) });
+  items.push({ label: '텍스트 파일로 내보내기', run: async () => download(`${n.title}.txt`, await store.exportPlainText(id), 'text/plain') });
+  items.push('-');
+  items.push({ label: '휴지통으로', danger: true, run: async () => {
+    await flushAll(); await store.remove(id);
+    if (ui.selected === id || isUnder(ui.selected, id)) select(null);
+    sync.soon();
+  } });
+  openMenu(anchor, items);
+}
+
+function isUnder(id, ancestor) { for (let p = store.get(id)?.parentId; p; p = store.get(p)?.parentId) if (p === ancestor) return true; return false; }
+
+async function moveDialog(id) {
+  const folders = [];
+  const walk = (pid, d) => store.children(pid).forEach(c => {
+    if (c.type === 'folder' && c.id !== id && !isUnder(c.id, id)) { folders.push([c, d]); walk(c.id, d + 1); }
+  });
+  walk(null, 0);
+  const target = await modal(done => [
+    el('h3', { text: `"${store.get(id).title}" 옮기기` }),
+    el('div', { class: 'list' },
+      el('button', { type: 'button', text: '맨 위 (최상위)', onclick: () => done({ to: null }) }),
+      folders.map(([f, d]) => el('button', { type: 'button', onclick: () => done({ to: f.id }) },
+        el('span', { text: '  '.repeat(d) + '📁 ' + f.title })))),
+    el('div', { class: 'btns' }, el('button', { type: 'button', text: '취소', onclick: () => done(null) })),
+  ]);
+  if (!target) return;
+  await store.move(id, target.to);
+  if (target.to) toggle(target.to, true);
+  sync.soon();
+}
+
+async function newNode(type, parentId, afterId) {
+  await flushAll();
+  const n = await store.create(type, parentId, null, { afterId });
+  if (parentId) toggle(parentId, true);
+  select(n.id);
+  sync.soon();
+  if (type === 'folder') { const t = await ask('폴더 이름', '새 폴더'); if (t) { await store.rename(n.id, t); refreshTitle(); } }
+  else setTimeout(() => { $('#title').focus(); $('#title').select(); }, 50);
+}
+
+function insertionPoint() {
+  const s = store.get(ui.selected);
+  if (!s || s.deleted) return [null, null];
+  if (s.type === 'folder') return [s.id, null];
+  return [s.parentId, s.id];
+}
+$('#btn-new-doc').onclick = () => { const [p, a] = insertionPoint(); newNode('doc', p, a); };
+$('#btn-new-folder').onclick = () => { const [p, a] = insertionPoint(); newNode('folder', p, a); };
+
+$('#btn-trash').onclick = async () => {
+  const items = store.trash();
+  await modal(done => [
+    el('h3', { text: '휴지통' }),
+    el('p', { text: '30일 동안 보관됩니다. 드라이브에서는 드라이브 휴지통으로 이동합니다.' }),
+    items.length ? el('div', { class: 'list' }, items.map(n => el('button', { type: 'button', onclick: async () => {
+      await store.restore(n.id); sync.soon(); done(true);
+    } }, el('span', { text: (n.type === 'folder' ? '📁 ' : '📄 ') + n.title }), el('span', { class: 'sub', text: '복원' }))))
+      : el('p', { text: '비어 있어요.' }),
+    el('div', { class: 'btns' }, el('button', { type: 'button', text: '닫기', onclick: () => done(null) })),
+  ]);
+};
+
+/* ───────────── 편집기 ───────────── */
+const io = new IntersectionObserver(entries => {
+  for (const en of entries) if (en.isIntersecting) { const seg = en.target._seg; io.unobserve(en.target); loadSeg(seg); }
+}, { root: $('#editor-wrap'), rootMargin: '1500px 0px' });
+
+function makeSeg(node, single) {
+  const ta = el('textarea', { spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', class: 'loading' });
+  ta.readOnly = true;
+  // 불러오기 전 자리 잡기: 글자 수로 높이를 대충 맞춰서 스크롤이 튀지 않게
+  if (!single) ta.style.height = Math.max(60, Math.round((node.chars || 0) / 32) * 30) + 'px';
+  const seg = { id: node.id, ta, el: ta, timer: null, composing: false, loaded: false, pending: false, single,
+    get: () => ta.value, set: v => { ta.value = v; }, ready: () => { ta.readOnly = false; ta.classList.remove('loading'); },
+    focus: () => ta.focus({ preventScroll: true }), isComposing: () => seg.composing,
+    getCursor: () => ta.selectionStart, setCursor: p => ta.setSelectionRange(p, p) };
+  ta._seg = seg;
+  ta.addEventListener('compositionstart', () => { seg.composing = true; });
+  ta.addEventListener('compositionend', () => { seg.composing = false; schedule(seg); });
+  ta.addEventListener('input', () => { seg.pending = true; if (!single) resizeSoon(seg); schedule(seg); });
+  ta.addEventListener('focus', () => { ui.focused = seg; updateCounts(); });
+  ta.addEventListener('blur', () => flush(seg));
+  return seg;
+}
+
+// 한 문서 편집: CodeMirror (화면에 보이는 줄만 그려서 아주 긴 문서도 안 밀림)
+const cmTheme = EditorView.theme({
+  '&': { height: '100%', fontSize: 'var(--font-size)', color: 'var(--text)', backgroundColor: 'transparent' },
+  '&.cm-focused': { outline: 'none' },
+  '.cm-scroller': { fontFamily: 'var(--editor-font, inherit)', lineHeight: 'var(--line-height)', overflowX: 'hidden' },
+  '.cm-content': { padding: '0 0 40vh', caretColor: 'var(--accent)', wordBreak: 'keep-all', overflowWrap: 'anywhere' },
+  '.cm-line': { padding: '0' },
+  '.cm-cursor': { borderLeftColor: 'var(--accent)', borderLeftWidth: '2px' },
+  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: 'color-mix(in srgb, var(--accent) 30%, transparent) !important' },
+});
+function makeCmSeg(node) {
+  const host = el('div', { class: 'cm-host loading' });
+  const seg = { id: node.id, el: host, timer: null, loaded: false, pending: false, single: true, view: null };
+  const listener = EditorView.updateListener.of(u => {
+    if (u.docChanged && seg.loaded && !seg.settingValue) { seg.pending = true; schedule(seg); }
+    if (u.focusChanged) { if (u.view.hasFocus) { ui.focused = seg; updateCounts(); } else flush(seg); }
+  });
+  const make = doc => EditorState.create({ doc, extensions: [
+    history(), drawSelection(), keymap.of([...defaultKeymap, ...historyKeymap]), EditorView.lineWrapping, cmTheme, listener,
+    EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' }),
+  ] });
+  seg.view = new EditorView({ state: make(''), parent: host });
+  seg.view.contentDOM.setAttribute('contenteditable', 'false');
+  seg.get = () => seg.view.state.doc.toString();
+  seg.set = v => { seg.settingValue = true; seg.view.setState(make(v)); seg.settingValue = false; };
+  seg.ready = () => { seg.view.contentDOM.setAttribute('contenteditable', 'true'); host.classList.remove('loading'); };
+  seg.focus = () => seg.view.focus();
+  seg.isComposing = () => seg.view.composing;
+  seg.getCursor = () => seg.view.state.selection.main.head;
+  seg.setCursor = p => seg.view.dispatch({ selection: { anchor: Math.min(p, seg.view.state.doc.length) } });
+  seg.destroy = () => seg.view.destroy();
+  return seg;
+}
+
+async function loadSeg(seg) {
+  try {
+    const text = await store.getText(seg.id);
+    if (seg.pending) return; // 불러오는 사이에 쳤으면 덮지 않음
+    seg.set(text);
+    seg.loaded = true;
+    seg.ready();
+    if (!seg.single) resize(seg);
+    if (seg === ui.segs[0]) updateCounts();
+  } catch (e) {
+    seg.set('');
+    if (seg.ta) seg.ta.placeholder = '이 문서를 불러오지 못했어요. 인터넷 연결 후 다시 열어주세요.';
+  }
+}
+
+const resize = seg => {
+  const wrap = $('#editor-wrap'); const top = wrap.scrollTop;
+  seg.ta.style.height = 'auto'; seg.ta.style.height = seg.ta.scrollHeight + 'px';
+  wrap.scrollTop = top;
+};
+// 칠 때는 늘어나기만 확인(가벼움), 줄어드는 건 손을 멈췄을 때 한 번에 계산
+function resizeSoon(seg) {
+  if (seg.rq) return;
+  seg.rq = requestAnimationFrame(() => {
+    seg.rq = 0;
+    if (seg.ta.scrollHeight > seg.ta.clientHeight) seg.ta.style.height = seg.ta.scrollHeight + 'px';
+  });
+  clearTimeout(seg.shrinkTimer);
+  seg.shrinkTimer = setTimeout(() => { if (!seg.composing) resize(seg); }, 1200);
+}
+
+// 입력이 잠깐 멈췄을 때만 저장·글자수 계산 (한글 조합 중에는 아무것도 안 함)
+function setSaveState(t) { const e = $('#save-state'); if (e.textContent !== t) e.textContent = t; }
+function schedule(seg) {
+  clearTimeout(seg.timer);
+  setSaveState('입력 중…');
+  seg.timer = setTimeout(() => flush(seg), 700);
+}
+
+async function flush(seg) {
+  clearTimeout(seg.timer);
+  if (!seg.loaded || !seg.pending) return;
+  if (seg.isComposing()) { schedule(seg); return; }
+  seg.pending = false;
+  await store.setText(seg.id, seg.get());
+  setSaveState('기기에 저장됨');
+  updateCounts();
+  sync.soon();
+}
+async function flushAll() { await Promise.all(ui.segs.map(flush)); }
+
+function select(id) {
+  flushAll();
+  ui.selected = id;
+  id ? localStorage.setItem('writer.selected', id) : localStorage.removeItem('writer.selected');
+  renderTreeSoon();
+  openEditor();
+}
+
+function openEditor() {
+  ui.segs.forEach(s => { if (s.ta) io.unobserve(s.ta); s.destroy?.(); });
+  ui.segs = []; ui.focused = null;
+  const ed = $('#editor');
+  const n = store.get(ui.selected);
+  refreshTitle();
+  if (!n || n.deleted) { ed.replaceChildren(); $('#empty').hidden = false; updateCounts(); return; }
+  $('#empty').hidden = true;
+  $('#editor-wrap').scrollTop = 0;
+
+  if (n.type === 'doc') {
+    ed.className = 'single';
+    const seg = makeCmSeg(n);
+    ui.segs = [seg];
+    ed.replaceChildren(seg.el);
+    loadSeg(seg).then(() => { if (!narrow()) seg.focus(); });
+  } else {
+    // 이어보기: 폴더 안 문서를 순서대로 이어 붙여 보여주고, 각 부분은 자기 파일에 저장
+    ed.className = 'multi';
+    const frag = document.createDocumentFragment();
+    const walk = (pid, depth) => {
+      for (const c of store.children(pid)) {
+        if (c.type === 'folder') { frag.append(el('div', { class: 'seg-folder', text: '📁 ' + c.title })); walk(c.id, depth + 1); continue; }
+        const seg = makeSeg(c, false);
+        ui.segs.push(seg);
+        frag.append(el('div', { class: 'seg' },
+          el('div', { class: 'seg-title', onclick: () => select(c.id) }, el('span', { text: c.title }), el('span', { text: '↗' })),
+          seg.ta));
+      }
+    };
+    walk(n.id, 0);
+    if (!ui.segs.length) frag.append(el('div', { class: 'empty', text: '이 폴더에는 아직 문서가 없어요.' }));
+    ed.replaceChildren(frag);
+    ui.segs.forEach(s => io.observe(s.ta));
+  }
+  updateCounts();
+}
+
+function refreshTitle() {
+  const n = store.get(ui.selected);
+  $('#title').value = n && !n.deleted ? n.title : '';
+  $('#title').disabled = !n || n.deleted;
+}
+$('#title').addEventListener('change', async () => {
+  if (!ui.selected) return;
+  await store.rename(ui.selected, $('#title').value);
+  refreshTitle(); sync.soon();
+});
+$('#title').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ui.segs[0]?.focus(); }
+});
+
+let countTimer = null;
+function updateCounts() {
+  clearTimeout(countTimer);
+  countTimer = setTimeout(() => {
+    const seg = ui.focused || (ui.segs.length === 1 ? ui.segs[0] : null);
+    if (seg && seg.loaded) {
+      const c = countChars(seg.get());
+      $('#count-doc').textContent = `이 문서 ${fmt(c.withSpaces)}자 (공백 제외 ${fmt(c.noSpaces)})`;
+    } else $('#count-doc').textContent = '';
+    const n = store.get(ui.selected);
+    $('#count-total').textContent = n && n.type === 'folder' ? `폴더 전체 ${fmt(store.folderChars(n.id))}자` : '';
+  }, 250);
+}
+
+// 다른 기기에서 바뀐 문서가 지금 열려 있으면
+store.on(async (kind, id) => {
+  if (kind === 'tree') { renderTreeSoon(); return; }
+  if (kind !== 'remote') return;
+  const seg = ui.segs.find(s => s.id === id);
+  if (!seg) return;
+  if (seg.pending) {
+    // 내가 치던 중이면: 다른 기기 버전을 사본으로 남기고 내 것을 저장
+    const remoteText = await store.getText(id);
+    if (remoteText !== seg.get()) {
+      const n = store.get(id);
+      const copy = await store.create('doc', n.parentId, `${n.title} (다른 기기 버전)`, { afterId: id });
+      await store.setText(copy.id, remoteText);
+    }
+    await flush(seg);
+  } else {
+    const pos = seg.getCursor();
+    const hadFocus = seg.el.contains(document.activeElement);
+    seg.loaded = false;
+    await loadSeg(seg);
+    if (hadFocus) { seg.setCursor(pos); seg.focus(); }
+  }
+});
+
+/* ───────────── 동기화 표시 ───────────── */
+const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
+sync.onStatus(s => {
+  const chip = $('#sync-chip');
+  chip.className = 'chip ' + s.state;
+  chip.textContent = LABEL[s.state] + (s.state === 'synced' && s.detail ? ' ' + s.detail : '');
+  chip.title = s.state === 'error' ? s.detail : '';
+  if (s.state === 'synced' || s.state === 'syncing') renderTreeSoon();
+});
+$('#sync-chip').onclick = async () => {
+  const s = sync.status();
+  if (s.state === 'local') return openSettings();
+  if (s.state === 'auth') return connectDrive(true);
+  if (s.state === 'error') { const ok = await confirmBox('동기화 오류', s.detail + '\n\n원고는 기기에 안전하게 저장되어 있어요.', '다시 시도'); if (!ok) return; }
+  await flushAll(); sync.run();
+};
+
+async function connectDrive(silent = false) {
+  const id = localStorage.getItem('writer.clientId');
+  if (!id) return openSettings();
+  try { await drive.connect(id, { silent }); await flushAll(); await sync.run(); }
+  catch (e) { await confirmBox('드라이브 연결 실패', String(e.message || e), '확인'); }
+}
+
+/* ───────────── 설정 ───────────── */
+async function openSettings() {
+  const persisted = navigator.storage?.persisted ? await navigator.storage.persisted() : false;
+  const cid = el('input', { type: 'text', value: localStorage.getItem('writer.clientId') || '', placeholder: '…apps.googleusercontent.com' });
+  const size = el('input', { type: 'range', min: '14', max: '28', value: localStorage.getItem('writer.fontSize') || '18' });
+  size.oninput = () => applyPrefs({ fontSize: size.value });
+  const lh = el('select', {}, ['1.6', '1.85', '2.1', '2.4'].map(v => { const o = el('option', { value: v, text: v }); if (v === (localStorage.getItem('writer.lineHeight') || '1.85')) o.selected = true; return o; }));
+  lh.onchange = () => applyPrefs({ lineHeight: lh.value });
+  await modal(done => [
+    el('h3', { text: '설정' }),
+    el('div', { class: 'section' },
+      el('label', {}, '구글 드라이브 OAuth 클라이언트 ID', cid),
+      el('p', { text: drive.hasValidToken() ? '드라이브에 연결되어 있어요. 원고는 드라이브의 "글쓰기 (Writer)" 폴더에 .txt 파일로 저장됩니다.' : '연결하면 원고가 드라이브의 "글쓰기 (Writer)" 폴더에 .txt 파일로 저장돼요. 이 앱이 만든 파일만 접근합니다.' }),
+      el('div', { class: 'btns' },
+        drive.hasValidToken() ? el('button', { type: 'button', text: '연결 해제', onclick: () => { drive.disconnect(); sync.run(); done(); } }) : null,
+        el('button', { type: 'button', class: 'primary', text: drive.hasValidToken() ? '저장 후 지금 동기화' : '저장 후 연결', onclick: async () => {
+          const v = cid.value.trim();
+          v ? localStorage.setItem('writer.clientId', v) : localStorage.removeItem('writer.clientId');
+          done();
+          if (v) drive.hasValidToken() ? (await flushAll(), sync.run()) : connectDrive(false);
+          else sync.run();
+        } })),
+    ),
+    el('div', { class: 'section' },
+      el('label', {}, '글자 크기', size),
+      el('label', {}, '줄 간격', lh),
+    ),
+    el('div', { class: 'section' },
+      el('p', { text: '백업: 앱이나 드라이브에 문제가 생겨도 원고를 살릴 수 있게 가끔 내려받아 두세요.' }),
+      el('div', { class: 'btns' },
+        el('button', { type: 'button', text: '전체 텍스트(.txt)', onclick: async () => download(`원고 전체 ${today()}.txt`, await store.exportPlainText(null), 'text/plain') }),
+        el('button', { type: 'button', text: '백업 파일 받기', onclick: async () => { await flushAll(); download(`글쓰기 백업 ${today()}.json`, JSON.stringify(await store.exportBackup()), 'application/json'); } }),
+        el('button', { type: 'button', text: '백업에서 가져오기', onclick: () => { done(); $('#file-import').click(); } }),
+      ),
+      el('p', { text: persisted ? '이 기기 저장공간: 보호됨 (브라우저가 임의로 지우지 않음)' : '이 기기 저장공간: 보호 안 됨. 홈 화면에 추가해서 쓰면 더 안전해요.' }),
+    ),
+    el('div', { class: 'btns' }, el('button', { type: 'button', text: '닫기', onclick: () => done() })),
+  ]);
+}
+$('#btn-settings').onclick = openSettings;
+
+$('#file-import').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  try {
+    const top = await store.importBackup(JSON.parse(await file.text()));
+    toggle(top.id, true); select(top.id); sync.soon();
+  } catch (err) { confirmBox('가져오기 실패', String(err.message || err)); }
+};
+
+function applyPrefs({ fontSize, lineHeight } = {}) {
+  if (fontSize) localStorage.setItem('writer.fontSize', fontSize);
+  if (lineHeight) localStorage.setItem('writer.lineHeight', lineHeight);
+  document.documentElement.style.setProperty('--font-size', (localStorage.getItem('writer.fontSize') || '18') + 'px');
+  document.documentElement.style.setProperty('--line-height', localStorage.getItem('writer.lineHeight') || '1.85');
+  ui.segs.forEach(s => { if (!s.single && s.loaded) resize(s); });
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' }));
+  const a = el('a', { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/* ───────────── 레이아웃 / 시작 ───────────── */
+$('#btn-side').onclick = () => {
+  if (narrow()) document.body.classList.toggle('side-open');
+  else document.body.classList.toggle('side-hidden');
+};
+$('#scrim').onclick = () => document.body.classList.remove('side-open');
+
+// 앱을 닫거나 다른 앱으로 넘어갈 때 바로 저장
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { flushAll(); } });
+addEventListener('pagehide', () => flushAll());
+addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); flushAll().then(() => sync.run()); }
+});
+
+async function start() {
+  applyPrefs();
+  navigator.storage?.persist?.().catch(() => {});
+  await store.load();
+  const makeSample = async () => {
+    const f = await store.create('folder', null, '내 원고');
+    const d = await store.create('doc', f.id, '첫 문서');
+    ui.expanded.add(f.id); ui.selected = d.id;
+    localStorage.setItem('writer.selected', d.id);
+    localStorage.setItem('writer.expanded', JSON.stringify([...ui.expanded]));
+  };
+  // 드라이브가 연결된 새 기기면 예시를 만들지 않고 드라이브 원고를 먼저 받아온다
+  const linked = localStorage.getItem('writer.clientId') && drive.hasValidToken();
+  if (!store.all().length && !linked) await makeSample();
+  if (ui.selected && !store.get(ui.selected)) ui.selected = null;
+  renderTree();
+  openEditor();
+  sync.beforeRun = flushAll;
+  sync.init();
+  await sync.run();
+  if (!store.all().length) { await makeSample(); renderTree(); openEditor(); }
+  if (narrow() && !ui.selected) document.body.classList.add('side-open');
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+start();
+
+// 테스트용
+window.__writer = { store, sync, ui, flushAll };
