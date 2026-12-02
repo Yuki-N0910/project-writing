@@ -4,6 +4,10 @@ import { drive, redirectUri } from './drive.js';
 import { initChat, chatPrefs, MODELS } from './chat.js';
 import { EditorView, EditorState, keymap, drawSelection, history, historyKeymap, defaultKeymap } from './vendor-cm.js';
 
+// 이 앱의 구글 OAuth 클라이언트 ID (공개돼도 되는 값). 기기마다 붙여넣지 않아도 되게 기본값으로 넣어둠.
+const DEFAULT_CLIENT_ID = '798038494695-7kgng1r128t78jqqk5017iji1tikh0af.apps.googleusercontent.com';
+if (!localStorage.getItem('writer.clientId')) localStorage.setItem('writer.clientId', DEFAULT_CLIENT_ID);
+
 const $ = s => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
   const e = document.createElement(tag);
@@ -465,7 +469,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = 13;
+const APP_VERSION = 14;
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -541,7 +545,7 @@ async function openSettings() {
   ]);
 }
 $('#btn-settings').onclick = openSettings;
-$('#account').onclick = openSettings;
+$('#account').onclick = () => (drive.hasValidToken() ? openSettings() : connectDrive(false));
 $('#btn-settings2').onclick = openSettings;
 
 /* ───────────── 계정 표시 ───────────── */
@@ -549,13 +553,13 @@ function renderAccount() {
   let u = null;
   try { u = JSON.parse(localStorage.getItem('writer.user')); } catch {}
   const av = $('#acc-avatar');
-  if (u && localStorage.getItem('writer.clientId')) {
+  if (u && localStorage.getItem('writer.clientId') && drive.isConnected()) {
     $('#acc-name').textContent = u.displayName || u.emailAddress || '구글 계정';
     $('#acc-mail').textContent = '· 드라이브';
     av.textContent = u.photoLink ? '' : (u.displayName || '?').slice(0, 1);
     av.style.backgroundImage = u.photoLink ? `url("${u.photoLink.replace(/"/g, '')}")` : '';
   } else {
-    $('#acc-name').textContent = '기기에만 저장 중';
+    $('#acc-name').textContent = localStorage.getItem('writer.clientId') ? '구글 드라이브 연결하기' : '기기에만 저장 중';
     $('#acc-mail').textContent = '';
     av.textContent = '☁︎'; av.style.backgroundImage = '';
   }
