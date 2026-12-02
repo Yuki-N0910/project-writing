@@ -1,9 +1,9 @@
 :root {
   --bg: #1e1e1e; --side: #252526; --line: #333; --text: #e6e6e6; --muted: #8a8a8a;
   --accent: #4ea1ff; --sel: #37373d; --warn: #e5a14b; --bad: #f0716a; --ok: #6cc28a;
-  --tap: 40px; --bar-h: 64px; --side-w: 300px; --chat-h: 320px;
+  --tap: 40px; --bar-h: 60px; --side-w: 300px; --chat-h: 320px;
   --font-size: 18px; --line-height: 1.85; --measure: 42rem;
-  --safe-top: env(safe-area-inset-top); --safe-bottom: max(env(safe-area-inset-bottom), 12px);
+  --safe-top: env(safe-area-inset-top); --safe-bottom: env(safe-area-inset-bottom); /* 아이패드 홈 화면 앱은 시스템이 아래 띠를 따로 비워 두므로 추가 여백 없음 */
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
@@ -44,10 +44,10 @@ body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right
 .mini { font-size: 13px; color: var(--muted); min-height: var(--tap); padding: 0 8px; white-space: nowrap; flex: none; }
 /* 클로드 앱처럼: 맨 아래 한 줄에 프로필 사진 + 이름 + 설정 */
 /* 사이드바 아래 줄과 본문 아래 바를 같은 높이로 맞춤 */
-.side-foot { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--line);
+.side-foot { display: flex; align-items: flex-end; gap: 4px; border-top: 1px solid var(--line);
   height: calc(var(--bar-h) + var(--safe-bottom)); padding: 0 8px var(--safe-bottom); flex: none; }
 .side-foot .icon { flex: none; color: var(--muted); }
-.account { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; padding: 6px 8px; }
+.account { flex: 1; min-width: 0; min-height: var(--tap); display: flex; align-items: center; gap: 10px; text-align: left; padding: 0 8px; }
 .avatar { width: 30px; height: 30px; border-radius: 50%; flex: none; background: var(--sel) center/cover no-repeat;
   display: grid; place-items: center; font-size: 13px; font-weight: 600; color: var(--muted); }
 .acc-name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -78,7 +78,7 @@ body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right
 
 #main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-top: var(--safe-top); }
 #bottombar { border-top: 1px solid var(--line); height: calc(var(--bar-h) + var(--safe-bottom)); padding-bottom: var(--safe-bottom);
-  display: flex; flex-direction: column; justify-content: center; flex: none; }
+  display: flex; flex-direction: column; justify-content: flex-end; flex: none; }
 #toolbar { display: flex; align-items: center; gap: 4px; padding: 0 8px; }
 #title { flex: 1; min-width: 0; font: inherit; font-size: 16px; font-weight: 600; color: var(--text); background: none; border: 0;
   outline: none; padding: 6px 4px; }
