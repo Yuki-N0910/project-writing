@@ -1,7 +1,7 @@
 :root {
   --bg: #1e1e1e; --side: #252526; --line: #333; --text: #e6e6e6; --muted: #8a8a8a;
   --accent: #4ea1ff; --sel: #37373d; --warn: #e5a14b; --bad: #f0716a; --ok: #6cc28a;
-  --tap: 40px; --bar-h: 64px;
+  --tap: 40px; --bar-h: 64px; --side-w: 300px; --chat-h: 320px;
   --font-size: 18px; --line-height: 1.85; --measure: 42rem;
   --safe-top: env(safe-area-inset-top); --safe-bottom: max(env(safe-area-inset-bottom), 12px);
   color-scheme: dark;
@@ -30,15 +30,15 @@ button:active, .row:active { transform: scale(0.97); }
 @media (display-mode: standalone) { #app { bottom: auto; height: 100vh; height: 100lvh; } }
 /* 상태바 아래 흐릿한 영역을 단색으로 덮음 */
 body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right: 0; height: var(--safe-top);
-  background: linear-gradient(to right, var(--side) 0 300px, var(--bg) 300px); pointer-events: none; }
+  background: linear-gradient(to right, var(--side) 0 var(--side-w), var(--bg) var(--side-w)); pointer-events: none; }
 @media (max-width: 759px) { body::before { background: var(--bg); } }
 
-#sidebar { width: 300px; flex: none; background: var(--side); border-right: 1px solid var(--line);
+#sidebar { position: relative; width: var(--side-w); flex: none; background: var(--side); border-right: 1px solid var(--line);
   display: flex; flex-direction: column; padding-top: var(--safe-top); }
 #tree { flex: 1; overflow-y: auto; padding: 4px 6px 12px; -webkit-overflow-scrolling: touch; }
 .side-head { display: flex; align-items: center; gap: 2px; padding: 32px 6px 4px 16px; }
-.side-label { flex: 1; font-size: 13px; font-weight: 600; color: var(--muted); }
-.mini { font-size: 13px; color: var(--muted); min-height: var(--tap); padding: 0 10px; }
+.side-label { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.mini { font-size: 13px; color: var(--muted); min-height: var(--tap); padding: 0 8px; white-space: nowrap; flex: none; }
 /* 클로드 앱처럼: 맨 아래 한 줄에 프로필 사진 + 이름 + 설정 */
 /* 사이드바 아래 줄과 본문 아래 바를 같은 높이로 맞춤 */
 .side-foot { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--line);
@@ -144,8 +144,8 @@ body { background: transparent !important; }
 .side-foot { background: var(--bg); }
 
 /* 대화창: 원고 목록 아래 절반 */
-#tree { flex: 1 1 50%; min-height: 120px; }
-#chat { flex: 1 1 50%; min-height: 160px; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+#tree { flex: 1 1 auto; min-height: 0; }
+#chat { flex: none; height: var(--chat-h); min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .chat-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 0 16px; font-size: 13px; color: var(--muted); }
 
 #chat-msgs { flex: 1; overflow-y: auto; padding: 4px 10px; display: flex; flex-direction: column; gap: 8px; -webkit-overflow-scrolling: touch; }
@@ -164,5 +164,23 @@ body { background: transparent !important; }
 #chat-send { flex: none; font-size: 13px; border: 1px solid var(--line); min-height: var(--tap); padding: 0 12px; }
 
 /* 같은 일을 하는 버튼은 한 곳에만: 사이드바가 보이면 아래 바의 설정과 '기기에만 저장' 칩은 숨김 (계정 줄에 있음) */
-@media (min-width: 760px) { body:not(.side-hidden) #btn-settings, body:not(.side-hidden) .chip.local { display: none; } }
+@media (min-width: 760px) { body:not(.side-hidden) #btn-settings, body:not(.side-hidden) .chip.local, body:not(.side-hidden) .chip.auth { display: none; } }
 .menu { transform-origin: var(--origin, top right); }
+
+/* ── 크기 조절 손잡이: 보이는 건 가는 선, 잡는 영역은 넓게 ── */
+.resizer { position: absolute; z-index: 6; touch-action: none; user-select: none; -webkit-user-select: none; }
+.resizer::after { content: ""; position: absolute; background: var(--accent); opacity: 0; transition: opacity 120ms ease-out; }
+.resizer:hover::after, .resizer.dragging::after { opacity: .7; }
+.resizer.v { top: 0; bottom: 0; right: -8px; width: 16px; cursor: col-resize; }
+.resizer.v::after { top: 0; bottom: 0; left: 7px; width: 2px; }
+.resizer.h { left: 0; right: 0; height: 16px; margin: -8px 0; position: relative; cursor: row-resize; }
+.resizer.h::after { left: 0; right: 0; top: 7px; height: 2px; }
+@media (pointer: coarse) { .resizer.v { right: -12px; width: 24px; } .resizer.v::after { left: 11px; }
+  .resizer.h { height: 24px; margin: -12px 0; } .resizer.h::after { top: 11px; } }
+body.resizing, body.resizing * { cursor: inherit !important; user-select: none !important; -webkit-user-select: none !important; }
+body.resizing.rz-col { cursor: col-resize !important; } body.resizing.rz-row { cursor: row-resize !important; }
+.settle { transition: width 220ms cubic-bezier(.2,.9,.3,1), height 220ms cubic-bezier(.2,.9,.3,1); }
+@media (prefers-reduced-motion: reduce) { .settle { transition: none; } }
+@media (max-width: 759px) { .resizer.v { display: none; } }
+/* 편집기 위 길게 누르기/두 손가락 탭 메뉴 억제 */
+.cm-content, #editor textarea { -webkit-touch-callout: none; }

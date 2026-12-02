@@ -57,7 +57,7 @@ function renderTree() {
         isFolder ? svgEl(SVG.chev, 'caret' + (open ? ' open' : '')) : el('span', { class: 'caret' }),
         svgEl(isFolder ? SVG.folder : SVG.doc, 'ico'),
         el('span', { class: 'name', text: n.title }),
-        n.dirty && localStorage.getItem('writer.clientId') ? el('span', { class: 'dot', title: '아직 드라이브에 안 올라감' }) : null,
+        n.dirty && drive.isConnected() ? el('span', { class: 'dot', title: '아직 드라이브에 안 올라감' }) : null,
         el('span', { class: 'cnt', text: isFolder ? '' : (n.chars ? fmt(n.chars) : '') }),
         (() => { const b = el('button', { class: 'more', 'data-more': '1', title: '메뉴', 'aria-label': `${n.title} 메뉴` }); b.innerHTML = SVG.more; return b; })(),
       );
@@ -469,7 +469,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = 14;
+const APP_VERSION = 15;
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -559,7 +559,7 @@ function renderAccount() {
     av.textContent = u.photoLink ? '' : (u.displayName || '?').slice(0, 1);
     av.style.backgroundImage = u.photoLink ? `url("${u.photoLink.replace(/"/g, '')}")` : '';
   } else {
-    $('#acc-name').textContent = localStorage.getItem('writer.clientId') ? '구글 드라이브 연결하기' : '기기에만 저장 중';
+    $('#acc-name').textContent = localStorage.getItem('writer.clientId') ? '드라이브 연결하기' : '기기에만 저장 중';
     $('#acc-mail').textContent = '';
     av.textContent = '☁︎'; av.style.backgroundImage = '';
   }
@@ -614,6 +614,63 @@ function download(name, text, type) {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+
+/* ───────────── 크기 조절 (사이드바 폭, 목록/대화창 높이) ───────────── */
+// 손가락에 1:1로 붙어 움직이고, 한계를 넘으면 점점 덜 따라오다가(러버밴드) 놓으면 한계로 돌아간다.
+const rubber = (over, dim, c = 0.55) => (over * dim * c) / (dim + c * Math.abs(over));
+function makeResizer(handle, { axis, cssVar, key, def, min, max, target }) {
+  const root = document.documentElement.style;
+  const apply = v => root.setProperty(cssVar, Math.round(v) + 'px');
+  const saved = Number(localStorage.getItem(key));
+  apply(saved ? Math.min(Math.max(saved, min()), max()) : def);
+  let start = 0, startSize = 0, cur = 0, id = null;
+  const size = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(cssVar)) || def;
+  handle.addEventListener('pointerdown', e => {
+    if (e.button > 0) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId); id = e.pointerId;
+    start = axis === 'x' ? e.clientX : e.clientY; startSize = cur = size();
+    target().classList.remove('settle');
+    handle.classList.add('dragging'); document.body.classList.add('resizing', axis === 'x' ? 'rz-col' : 'rz-row');
+  });
+  handle.addEventListener('pointermove', e => {
+    if (e.pointerId !== id) return;
+    const d = (axis === 'x' ? e.clientX : e.clientY) - start;
+    let v = startSize + (axis === 'x' ? d : -d); // 대화창은 위로 끌면 커짐
+    const lo = min(), hi = max();
+    if (v < lo) v = lo - rubber(lo - v, 200); else if (v > hi) v = hi + rubber(v - hi, 200);
+    cur = v; apply(v);
+  });
+  const end = e => {
+    if (e.pointerId !== id) return;
+    id = null;
+    handle.classList.remove('dragging'); document.body.classList.remove('resizing', 'rz-col', 'rz-row');
+    const v = Math.min(Math.max(cur, min()), max());
+    if (v !== cur) { target().classList.add('settle'); requestAnimationFrame(() => apply(v)); setTimeout(() => target().classList.remove('settle'), 260); }
+    localStorage.setItem(key, Math.round(v));
+    ui.segs.forEach(s => { if (!s.single && s.loaded) resize(s); });
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  handle.addEventListener('dblclick', () => { target().classList.add('settle'); apply(def); localStorage.removeItem(key); setTimeout(() => target().classList.remove('settle'), 260); });
+  addEventListener('resize', () => { const v = Math.min(Math.max(size(), min()), max()); apply(v); });
+}
+makeResizer($('#rz-side'), { axis: 'x', cssVar: '--side-w', key: 'writer.sideW', def: 300,
+  min: () => 240, max: () => Math.max(260, Math.min(560, innerWidth - 420)), target: () => $('#sidebar') });
+makeResizer($('#rz-chat'), { axis: 'y', cssVar: '--chat-h', key: 'writer.chatH', def: Math.round(innerHeight * 0.4),
+  min: () => 120,
+  // 목록이 최소 140px은 남도록: 사이드바 높이 − 위 머리줄 − 아래 계정줄 − 140
+  max: () => { const sb = document.getElementById('sidebar'), head = sb.querySelector('.side-head'), foot = sb.querySelector('.side-foot');
+    return Math.max(140, sb.clientHeight - head.offsetHeight - foot.offsetHeight - 140); },
+  target: () => $('#chat') });
+
+/* ───────────── 아이패드: 편집 중 두 손가락 터치로 뜨는 편집 메뉴 막기 ───────────── */
+// 두 번째 손가락이 닿는 순간의 기본 동작을 막고, 그 직후 뜨려는 메뉴도 막는다. 한 손가락 스크롤·길게 누르기는 그대로.
+let multiTouchAt = 0;
+$('#editor-wrap').addEventListener('touchstart', e => {
+  if (e.touches.length >= 2) { multiTouchAt = Date.now(); e.preventDefault(); }
+}, { passive: false });
+$('#editor-wrap').addEventListener('contextmenu', e => { if (Date.now() - multiTouchAt < 800) e.preventDefault(); });
 
 /* ───────────── 레이아웃 / 시작 ───────────── */
 $('#btn-side').onclick = () => {
