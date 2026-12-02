@@ -220,5 +220,6 @@ html, .cm-content, #editor textarea, #chat-input { -webkit-touch-callout: none; 
 .cm-search button[name=close] { display: none; }
 
 /* 앱 업데이트 진행 표시: 오른쪽 위, 테두리 없이 */
-#deploy { position: fixed; z-index: 36; top: calc(var(--safe-top) + 10px); right: 14px; font-size: 12px; color: var(--accent);
+/* 기준선: 사이드바 맨 위 프로젝트 이름 줄. 이 줄보다 위에는 어떤 UI도 두지 않는다 → 같은 줄 높이에 맞춤 */
+#deploy { position: fixed; z-index: 36; top: calc(var(--safe-top) + 32px); height: var(--tap); line-height: var(--tap); right: 16px; font-size: 12px; color: var(--accent);
   font-variant-numeric: tabular-nums; pointer-events: none; }
