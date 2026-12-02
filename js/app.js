@@ -633,7 +633,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.41';
+const APP_VERSION = '1.0.42';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1032,6 +1032,10 @@ let vvTimer = null;
 // 회전하거나 앱으로 돌아왔을 때: 페이지가 밀리거나 확대된 채 남지 않게 원위치
 function resetViewport() {
   window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0;
+  // 화면 전체 크기 요소를 한 번 숨겼다 보이면 iPadOS가 화면 높이를 다시 계산함 (높이가 줄어든 채 남는 버그 대책)
+  const app = document.getElementById('app'), had = document.activeElement;
+  app.style.display = 'none'; void app.offsetHeight; app.style.display = '';
+  if (had && had !== document.body && app.contains(had)) had.focus({ preventScroll: true }); // 쓰던 자리 포커스 유지
   ui.segs.forEach(s => { if (!s.single && s.loaded) resize(s); });
   ui.segs[0]?.view?.requestMeasure();
 }
@@ -1179,13 +1183,18 @@ async function start() {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
     // 새 버전이 설치되면 한 번 새로고침해서 바로 적용 (입력 중인 내용은 먼저 저장)
     let reloaded = false;
-    navigator.serviceWorker.addEventListener('controllerchange', async () => {
-      if (!hadController || reloaded) return;
-      reloaded = true; await flushAll(); location.reload();
+    // 새 버전이 들어와도 쓰는 도중에는 새로고침하지 않음.
+    // (아이패드 홈 화면 앱은 열린 상태에서 새로고침하면 화면 높이를 잘못 잡아 아래 바가 올라가 보이는 버그가 있음)
+    // 앱을 나갔을 때(화면이 가려졌을 때) 조용히 새로고침해서, 다음에 열면 새 버전이 깨끗하게 뜸.
+    let pendingReload = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) pendingReload = true; });
+    document.addEventListener('visibilitychange', async () => {
+      if (document.visibilityState === 'hidden' && pendingReload && !reloaded) { reloaded = true; await flushAll(); location.reload(); }
     });
   }
 }
 start();
+addEventListener('load', () => setTimeout(resetViewport, 100));
 
 // 테스트용
 window.__writer = { store, sync, ui, flushAll };
