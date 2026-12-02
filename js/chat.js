@@ -3,6 +3,7 @@ const API = 'https://api.anthropic.com/v1/messages';
 const KEY = 'writer.apiKey';
 const MODEL = 'writer.model';
 const HIST = 'writer.chat';
+const SESS = 'writer.chatSessions';
 export const MODELS = [['claude-sonnet-5-5', 'Sonnet 5.5 (빠름)'], ['claude-opus-5-5', 'Opus 5.5 (깊게)'], ['claude-haiku-5-5', 'Haiku 5.5 (가장 빠름)']];
 
 export const chatPrefs = {
@@ -12,9 +13,18 @@ export const chatPrefs = {
   setModel: v => localStorage.setItem(MODEL, v),
 };
 
+// 대화 세션: 입력창에 쓰면 새 세션, 지난 세션은 목록에서 골라 이어감
+let sessions = [];
+try { sessions = JSON.parse(localStorage.getItem(SESS)) || []; } catch {}
+try { const old = JSON.parse(localStorage.getItem(HIST)); if (old?.length && !sessions.length) { sessions = [{ id: 's' + Date.now(), title: old[0].content.slice(0, 40), updatedAt: Date.now(), messages: old }]; localStorage.removeItem(HIST); } } catch {}
+let current = null; // 열린 세션 id (null이면 목록)
 let history = [];
-try { history = JSON.parse(localStorage.getItem(HIST)) || []; } catch {}
-const saveHist = () => { try { localStorage.setItem(HIST, JSON.stringify(history.slice(-60))); } catch {} };
+const saveHist = () => {
+  const s = sessions.find(x => x.id === current);
+  if (s) { s.messages = history.slice(-60); s.updatedAt = Date.now(); }
+  sessions.sort((a, b) => b.updatedAt - a.updatedAt);
+  try { localStorage.setItem(SESS, JSON.stringify(sessions.slice(0, 50))); } catch {}
+};
 
 export function initChat({ getContext, insertAtCursor, openSettings, isRepeatChar }) {
   const box = document.getElementById('chat-msgs');
@@ -40,8 +50,27 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     return t;
   };
 
+  const back = document.getElementById('chat-back'), titleEl = document.getElementById('chat-title');
   function render() {
     box.replaceChildren();
+    back.hidden = !current;
+    titleEl.textContent = current ? (sessions.find(s => s.id === current)?.title || '') : '';
+    if (!current) {
+      // 세션 목록
+      if (!chatPrefs.key()) {
+        const p = document.createElement('button'); p.className = 'chat-empty';
+        p.textContent = '설정에서 API 키를 넣으면 Claude와 대화할 수 있어요.'; p.onclick = openSettings; box.append(p); return;
+      }
+      if (!sessions.length) { const p = document.createElement('div'); p.className = 'chat-empty'; p.textContent = '아래에 질문을 쓰면 새 대화가 시작돼요. 열린 문서를 보고 답해요.'; box.append(p); return; }
+      for (const s of sessions) {
+        const b = document.createElement('button'); b.className = 'chat-sess';
+        const t = document.createElement('span'); t.className = 'chat-sess-title'; t.textContent = s.title || '(제목 없음)';
+        const d = document.createElement('span'); d.className = 'chat-sess-date'; d.textContent = new Date(s.updatedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' });
+        b.append(t, d); b.onclick = () => { current = s.id; history = s.messages || []; render(); };
+        box.append(b);
+      }
+      return;
+    }
     if (!chatPrefs.key()) {
       const p = document.createElement('button'); p.className = 'chat-empty';
       p.textContent = '설정에서 API 키를 넣으면 Claude와 대화할 수 있어요.';
@@ -60,6 +89,10 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     if (!q || busy) return;
     if (!chatPrefs.key()) { openSettings(); return; }
     input.value = ''; autosize();
+    if (!current) { // 목록에서 쓰면 새 세션
+      const s = { id: 's' + Date.now(), title: q.replace(/\s+/g, ' ').slice(0, 40), updatedAt: Date.now(), messages: [] };
+      sessions.unshift(s); current = s.id; history = s.messages; render();
+    }
     if (!history.length) box.replaceChildren();
     history.push({ role: 'user', content: q }); saveHist();
     bubble('user', q);
@@ -69,7 +102,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     const system = '당신은 한국어로 소설을 쓰는 작가를 돕는 편집자입니다. 짧고 구체적으로 답하고, 고쳐 쓴 문장을 줄 때는 설명 없이 문장만 따로 주세요.' +
       (ctx ? `\n\n지금 작가가 보고 있는 원고 "${ctx.title}":\n<원고>\n${ctx.text}\n</원고>` : '');
     busy = new AbortController();
-    send.textContent = '중지';
+    send.classList.add('busy'); send.title = '중지';
     let text = '';
     try {
       const res = await fetch(API, {
@@ -111,7 +144,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     } finally {
       out.parentElement.classList.remove('pending');
       if (history[history.length - 1]?.role === 'assistant') out.textContent = history[history.length - 1].content;
-      saveHist(); busy = null; send.textContent = '보내기';
+      saveHist(); busy = null; send.classList.remove('busy'); send.title = '보내기';
     }
   }
 
@@ -122,7 +155,12 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); ask(); }
   });
   send.onclick = () => (busy ? busy.abort() : ask());
-  document.getElementById('chat-clear').onclick = () => { if (busy) busy.abort(); history = []; saveHist(); render(); };
+  back.onclick = () => { if (busy) busy.abort(); current = null; history = []; render(); };
+  // 접기: 접으면 'AI'와 접기 버튼만 보임
+  const chatEl = document.getElementById('chat');
+  const applyFold = f => { chatEl.classList.toggle('folded', f); document.body.classList.toggle('chat-folded', f); chatEl.querySelector('.chat-fold .caret').classList.toggle('open', !f); };
+  applyFold(localStorage.getItem('writer.chatFolded') === '1');
+  document.getElementById('chat-fold').onclick = () => { const f = !chatEl.classList.contains('folded'); localStorage.setItem('writer.chatFolded', f ? '1' : ''); applyFold(f); };
   render();
   return { render };
 }

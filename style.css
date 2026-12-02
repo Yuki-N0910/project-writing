@@ -13,6 +13,7 @@
 :root[data-theme=dark] { color-scheme: dark; }
 :root[data-theme=black] { --bg: #000; --side: #000; --line: #1c1c1c; --text: #d8d8d8; --muted: #6e6e6e; --sel: #161616; color-scheme: dark; }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif;
   -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
@@ -167,7 +168,7 @@ body { background: transparent !important; }
 #tree { flex: 1 1 auto; min-height: 0; outline: none; }
 #tree:focus-visible .row.selected, #tree:focus .row.selected { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); }
 #chat { flex: none; height: var(--chat-h); min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
-.chat-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 0 16px; font-size: 13px; color: var(--muted); }
+.chat-head { display: flex; align-items: center; gap: 2px; padding: 4px 6px 0 4px; font-size: 13px; color: var(--muted); }
 
 #chat-msgs { flex: 1; overflow-y: auto; padding: 4px 10px; display: flex; flex-direction: column; gap: 8px; -webkit-overflow-scrolling: touch; }
 .chat-empty { font-size: 13px; color: var(--muted); line-height: 1.6; text-align: left; padding: 6px; }
@@ -182,7 +183,8 @@ body { background: transparent !important; }
 .chat-input-row { display: flex; align-items: flex-end; gap: 6px; padding: 6px 8px 8px; }
 #chat-input { flex: 1; resize: none; font: inherit; font-size: 15px; line-height: 1.45; padding: 8px 10px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--bg); color: var(--text); outline: none; max-height: 140px; }
-#chat-send { flex: none; font-size: 13px; border: 1px solid var(--line); min-height: var(--tap); padding: 0 12px; }
+#chat-send { flex: none; color: var(--accent); }
+#chat-send.busy { color: var(--bad); }
 
 /* 같은 일을 하는 버튼은 한 곳에만: 사이드바가 보이면 아래 바의 설정과 '기기에만 저장' 칩은 숨김 (계정 줄에 있음) */
 @media (min-width: 760px) { body:not(.side-hidden) #btn-settings, body:not(.side-hidden) .chip.local, body:not(.side-hidden) .chip.auth { display: none; } }
@@ -278,3 +280,20 @@ html.no-select, html.no-select * { -webkit-user-select: none !important; user-se
 body.measuring .measure-handle::after { opacity: .6; }
 body.measuring, body.measuring * { cursor: col-resize !important; user-select: none !important; -webkit-user-select: none !important; }
 #doc-head[hidden] ~ .measure-handle { display: none; }
+
+/* AI 패널 머리줄: 폴더처럼 접기 화살표 + AI, 대화 안에서는 목록으로 돌아가는 화살표 */
+.chat-fold { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); padding: 0 8px; min-height: var(--tap); }
+.chat-fold .caret { width: 20px; height: 20px; display: grid; place-items: center; }
+.chat-fold .caret svg { width: 12px; height: 12px; transition: transform 150ms ease-out; }
+.chat-fold .caret.open svg { transform: rotate(90deg); }
+.chat-back { margin-left: auto; width: 28px; }
+.chat-title { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 55%; padding-right: 8px; }
+.chat-sess { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px; min-height: var(--tap); }
+.chat-sess-title { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-sess-date { font-size: 11px; color: var(--muted); flex: none; }
+/* 접힌 상태: 머리줄만 */
+#chat.folded { height: auto !important; flex: none; }
+#chat.folded #chat-msgs, #chat.folded .chat-input-row, #chat.folded .chat-back, #chat.folded .chat-title { display: none; }
+body.chat-folded #rz-chat { display: none; }
+/* 사이드바를 접었을 때 아래 바에는 글자 수만 (설정·동기화 표시는 숨김) */
+@media (min-width: 760px) { body.side-hidden #bottombar #btn-settings, body.side-hidden #bottombar #sync-chip { display: none !important; } }

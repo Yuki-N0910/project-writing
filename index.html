@@ -26,11 +26,15 @@
     <div id="tree" role="tree" tabindex="0" aria-label="원고 목록"></div>
     <div class="resizer h" id="rz-chat" role="separator" aria-orientation="horizontal" aria-label="목록과 대화창 크기 조절" title="끌어서 크기 조절 · 두 번 눌러 원래대로"></div>
     <section id="chat">
-      <div class="chat-head"><span>Claude</span><button id="chat-clear" class="mini" title="대화 지우기">새 대화</button></div>
+      <div class="chat-head">
+        <button id="chat-fold" class="chat-fold" aria-label="AI 접기/펴기"><span class="caret open"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></span><span>AI</span></button>
+        <button id="chat-back" class="icon chat-back" title="대화 목록" aria-label="대화 목록" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5 6.5 10l5.5 5.5"/></svg></button>
+        <span id="chat-title" class="chat-title"></span>
+      </div>
       <div id="chat-msgs"></div>
       <div class="chat-input-row">
-        <textarea id="chat-input" rows="1" placeholder="Claude에게 질문" autocapitalize="off" spellcheck="false"></textarea>
-        <button id="chat-send">보내기</button>
+        <textarea id="chat-input" rows="1" placeholder="Ask Claude" autocapitalize="off" spellcheck="false"></textarea>
+        <button id="chat-send" class="icon" title="보내기" aria-label="보내기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 9.6 16.8 3.4c.4-.2.8.2.6.6L11.2 17.8c-.2.4-.8.4-.9-.1L8.9 11.6a.6.6 0 0 0-.5-.5L2.3 9.8c-.5-.1-.5-.7-.1-.9z"/><path d="m8.6 11.4 3.2-3.2"/></svg></button>
       </div>
     </section>
     <div class="side-foot">
