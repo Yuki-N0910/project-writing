@@ -155,16 +155,21 @@ async function syncIcon(rootId) {
 }
 
 // 기기 사이에 공유할 설정(GitHub 읽기 토큰 등): 드라이브 프로젝트 폴더의 '앱 설정.json'
-const SHARED = ['writer.ghToken'];
+const SHARED = ['writer.ghToken', 'writer.apiKey']; // 드라이브 '앱 설정.json'으로 모든 기기에 공유
 async function syncSettings(rootId) {
   const remote = await drive.findRole('settings');
   if (localStorage.getItem('writer.settingsPending')) {
-    const data = Object.fromEntries(SHARED.map(k => [k, localStorage.getItem(k) || '']));
+    // 드라이브에 있는 값 위에, 이 기기에서 값이 있는 항목만 덮어씀 (키가 없는 기기가 다른 기기의 키를 지우지 않게)
+    let data = {};
+    if (remote) { try { data = JSON.parse(await drive.download(remote.id)) || {}; } catch {} }
+    for (const k of SHARED) { const v = localStorage.getItem(k); if (v) data[k] = v; else if (localStorage.getItem('writer.cleared.' + k)) delete data[k]; }
     const json = JSON.stringify(data, null, 2);
     const dataUrl = 'data:application/json;base64,' + btoa(unescape(encodeURIComponent(json)));
     const r = await drive.uploadImage({ id: remote?.id, name: '앱 설정.json', parent: rootId, props: { writerRole: 'settings' }, dataUrl });
     localStorage.setItem('writer.settingsRemoteVersion', r.version);
     localStorage.removeItem('writer.settingsPending');
+    for (const k of SHARED) { localStorage.removeItem('writer.cleared.' + k); if (data[k]) localStorage.setItem(k, data[k]); }
+    store.notify('settings');
     return;
   }
   if (!remote || remote.version === localStorage.getItem('writer.settingsRemoteVersion')) return;

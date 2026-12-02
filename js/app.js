@@ -618,7 +618,7 @@ function updateCounts() {
 store.on(async (kind, id) => {
   if (kind === 'tree') { renderTreeSoon(); return; }
   if (kind === 'icon') { applyIcon(); return; }
-  if (kind === 'settings') { deployEtag = null; checkDeploy(); return; }
+  if (kind === 'settings') { deployEtag = null; checkDeploy(); chat?.render(); return; }
   if (kind === 'project') { if (!projectName.isContentEditable) projectName.textContent = localStorage.getItem('writer.projectName') || '원고'; return; }
   if (kind !== 'remote') return;
   const seg = ui.segs.find(s => s.id === id);
@@ -642,7 +642,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.50';
+const APP_VERSION = '1.0.51';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -688,12 +688,14 @@ async function openSettings() {
   const lh = el('select', {}, ['1.6', '1.85', '2.1', '2.4'].map(v => { const o = el('option', { value: v, text: v }); if (v === (localStorage.getItem('writer.lineHeight') || '1.85')) o.selected = true; return o; }));
   lh.onchange = () => applyPrefs({ lineHeight: lh.value });
   const devName = el('input', { type: 'text', value: deviceName(), placeholder: 'iPad Pro' });
-  devName.onchange = () => { const v = devName.value.trim(); v ? localStorage.setItem('writer.deviceName', v) : localStorage.removeItem('writer.deviceName'); };
+  devName.oninput = () => { const v = devName.value.trim(); v ? localStorage.setItem('writer.deviceName', v) : localStorage.removeItem('writer.deviceName'); };
   const ghTok = el('input', { type: 'password', value: localStorage.getItem('writer.ghToken') || '', placeholder: 'github_pat_…', autocomplete: 'off' });
-  ghTok.onchange = () => { const v = ghTok.value.trim(); v ? localStorage.setItem('writer.ghToken', v) : localStorage.removeItem('writer.ghToken');
-    localStorage.setItem('writer.settingsPending', '1'); sync.soon(500); deployEtag = null; deployTokenBad = false; checkDeploy(); };
-  const apiKey = el('input', { type: 'text', value: chatPrefs.key(), placeholder: 'sk-ant-…', autocomplete: 'off' });
-  apiKey.onchange = () => { chatPrefs.setKey(apiKey.value.trim()); chat?.render(); };
+  // 입력하는 즉시 저장 (아이패드는 바깥을 눌러 닫을 때 change가 안 오는 경우가 있음)
+  ghTok.oninput = () => { const v = ghTok.value.trim(); v ? (localStorage.setItem('writer.ghToken', v), localStorage.removeItem('writer.cleared.writer.ghToken')) : (localStorage.removeItem('writer.ghToken'), localStorage.setItem('writer.cleared.writer.ghToken', '1'));
+    localStorage.setItem('writer.settingsPending', '1'); sync.soon(1500); };
+  ghTok.onchange = () => { deployEtag = null; deployTokenBad = false; checkDeploy(); };
+  const apiKey = el('input', { type: 'password', value: chatPrefs.key(), placeholder: 'sk-ant-…', autocomplete: 'off' });
+  apiKey.oninput = () => { const v = apiKey.value.trim(); chatPrefs.setKey(v); v ? localStorage.removeItem('writer.cleared.writer.apiKey') : localStorage.setItem('writer.cleared.writer.apiKey', '1'); localStorage.setItem('writer.settingsPending', '1'); sync.soon(1500); chat?.render(); };
   const model = el('select', {}, MODELS.map(([v, label]) => { const o = el('option', { value: v, text: label }); if (v === chatPrefs.model()) o.selected = true; return o; }));
   model.onchange = () => chatPrefs.setModel(model.value);
   await modal(done => [
