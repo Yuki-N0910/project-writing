@@ -184,7 +184,10 @@ body { background: transparent !important; }
 .msg.pending .msg-text:empty::after { content: '…'; color: var(--muted); }
 .msg-text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .msg-tools { display: flex; gap: 4px; margin-top: 4px; }
-.msg-tools button { font-size: 12px; color: var(--muted); padding: 3px 8px; border: 1px solid var(--line); }
+.msg-tools button { color: var(--muted); border: 0; background: none; }
+.msg-copy { width: 28px; height: 28px; min-height: 0; padding: 0; display: grid; place-items: center; border-radius: 6px; margin-left: -4px; }
+.msg-copy svg { width: 15px; height: 15px; }
+.msg-copy:hover { color: var(--text); background: var(--sel); }
 .msg.pending .msg-tools { display: none; }
 .chat-input-row { display: flex; align-items: flex-end; gap: 6px; padding: 6px 8px 8px; }
 #chat-input { flex: 1; resize: none; font: inherit; font-size: 15px; line-height: 1.45; padding: 8px 10px; border-radius: 10px;
@@ -304,3 +307,18 @@ body.measuring, body.measuring * { cursor: col-resize !important; user-select: n
 body.chat-folded #rz-chat { display: none; }
 /* 사이드바를 접었을 때 아래 바에는 글자 수만 (설정·동기화 표시는 숨김) */
 @media (min-width: 760px) { body.side-hidden #bottombar #btn-settings, body.side-hidden #bottombar #sync-chip { display: none !important; } }
+
+/* 세션 줄: 왼쪽으로 밀면 오른쪽에서 삭제 버튼이 나옴 */
+.chat-sess-wrap { position: relative; overflow: hidden; border-radius: 8px; transition: height 200ms ease-out, opacity 200ms ease-out; }
+.chat-sess-wrap.removing { opacity: 0; }
+.chat-sess-wrap .chat-sess { position: relative; z-index: 1; background: var(--side); border: 0; border-radius: 0; touch-action: pan-y; will-change: transform; transition: background-color 100ms ease-out; }
+.chat-sess-wrap .chat-sess:active { transform: none; }
+.chat-sess-wrap:not(.reveal) .chat-sess-del { visibility: hidden; }
+@media (hover: hover) { .chat-sess-wrap .chat-sess:hover { background: var(--sel); } }
+.chat-sess-wrap .chat-sess.animating { transition: transform 300ms cubic-bezier(.25, 1, .5, 1); }
+.chat-sess-del { position: absolute; top: 0; right: 0; bottom: 0; width: 76px; border: 0; outline: 0; background: var(--bad); color: #fff;
+  font-size: 13px; font-weight: 600; border-radius: 0; }
+/* 대화 제목: 누르면 그 자리에서 고침 */
+.chat-title { cursor: text; border-radius: 4px; }
+.chat-title.editing { color: var(--text); outline: none; background: var(--sel); padding: 2px 6px; margin-right: 8px; text-overflow: clip; overflow-x: auto; }
+@media (prefers-reduced-motion: reduce) { .chat-sess-wrap .chat-sess.animating { transition: transform 150ms ease-out; } }
