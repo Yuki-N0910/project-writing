@@ -20,9 +20,15 @@
   <aside id="sidebar">
     <div id="tree" role="tree"></div>
     <div class="side-foot">
-      <button id="btn-new-doc">＋ 문서</button>
-      <button id="btn-new-folder">＋ 폴더</button>
-      <button id="btn-trash" class="icon" title="휴지통">🗑</button>
+      <div class="side-actions">
+        <button id="btn-new-doc">＋ 문서</button>
+        <button id="btn-new-folder">＋ 폴더</button>
+        <button id="btn-trash" class="icon" title="휴지통">🗑</button>
+      </div>
+      <button id="account" class="account" title="계정 / 설정">
+        <span class="avatar" id="acc-avatar"></span>
+        <span class="acc-text"><span class="acc-name" id="acc-name">드라이브 연결 안 됨</span><span class="acc-mail" id="acc-mail">기기에만 저장 중 · 눌러서 연결</span></span>
+      </button>
     </div>
   </aside>
   <main id="main">

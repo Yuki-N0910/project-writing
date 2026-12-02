@@ -71,6 +71,11 @@ export const drive = {
     return res;
   },
 
+  async me() {
+    const r = await (await this.req(`${API}/about?fields=user(displayName,emailAddress,photoLink)`)).json();
+    return r.user || null;
+  },
+
   async ensureRoot() {
     const q = encodeURIComponent(`appProperties has { key='writerRole' and value='root' } and trashed=false`);
     const r = await (await this.req(`${API}/files?q=${q}&fields=files(id,name)&spaces=drive`)).json();

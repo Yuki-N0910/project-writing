@@ -470,7 +470,7 @@ $('#sync-chip').onclick = async () => {
 async function connectDrive(silent = false) {
   const id = localStorage.getItem('writer.clientId');
   if (!id) return openSettings();
-  try { await drive.connect(id, { silent }); await flushAll(); await sync.run(); }
+  try { await drive.connect(id, { silent }); refreshAccount(); await flushAll(); await sync.run(); }
   catch (e) { await confirmBox('드라이브 연결 실패', String(e.message || e), '확인'); }
 }
 
@@ -488,7 +488,7 @@ async function openSettings() {
       el('label', {}, '구글 드라이브 OAuth 클라이언트 ID', cid),
       el('p', { text: drive.hasValidToken() ? '드라이브에 연결되어 있어요. 원고는 드라이브의 "글쓰기 (Writer)" 폴더에 .txt 파일로 저장됩니다.' : '연결하면 원고가 드라이브의 "글쓰기 (Writer)" 폴더에 .txt 파일로 저장돼요. 이 앱이 만든 파일만 접근합니다.' }),
       el('div', { class: 'btns' },
-        drive.hasValidToken() ? el('button', { type: 'button', text: '연결 해제', onclick: () => { drive.disconnect(); sync.run(); done(); } }) : null,
+        drive.hasValidToken() ? el('button', { type: 'button', text: '연결 해제', onclick: () => { drive.disconnect(); localStorage.removeItem('writer.user'); renderAccount(); sync.run(); done(); } }) : null,
         el('button', { type: 'button', class: 'primary', text: drive.hasValidToken() ? '저장 후 지금 동기화' : '저장 후 연결', onclick: async () => {
           const v = cid.value.trim();
           v ? localStorage.setItem('writer.clientId', v) : localStorage.removeItem('writer.clientId');
@@ -515,6 +515,29 @@ async function openSettings() {
   ]);
 }
 $('#btn-settings').onclick = openSettings;
+$('#account').onclick = openSettings;
+
+/* ───────────── 계정 표시 ───────────── */
+function renderAccount() {
+  let u = null;
+  try { u = JSON.parse(localStorage.getItem('writer.user')); } catch {}
+  const av = $('#acc-avatar');
+  if (u && localStorage.getItem('writer.clientId')) {
+    $('#acc-name').textContent = u.displayName || '구글 계정';
+    $('#acc-mail').textContent = u.emailAddress || '';
+    av.textContent = u.photoLink ? '' : (u.displayName || '?').slice(0, 1);
+    av.style.backgroundImage = u.photoLink ? `url("${u.photoLink.replace(/"/g, '')}")` : '';
+  } else {
+    $('#acc-name').textContent = '드라이브 연결 안 됨';
+    $('#acc-mail').textContent = '기기에만 저장 중 · 눌러서 연결';
+    av.textContent = '☁︎'; av.style.backgroundImage = '';
+  }
+}
+async function refreshAccount() {
+  if (!drive.hasValidToken()) { renderAccount(); return; }
+  try { localStorage.setItem('writer.user', JSON.stringify(await drive.me())); } catch {}
+  renderAccount();
+}
 
 $('#file-import').onchange = async e => {
   const file = e.target.files[0]; e.target.value = '';
@@ -568,6 +591,16 @@ $('#btn-side').onclick = () => {
 };
 $('#scrim').onclick = () => document.body.classList.remove('side-open');
 
+// iPadOS 26 버그: 화면 키보드가 닫힌 뒤 화면 높이가 줄어든 채로 남음 → 다시 계산시키기
+let vvTimer = null;
+window.visualViewport?.addEventListener('resize', () => {
+  clearTimeout(vvTimer);
+  vvTimer = setTimeout(() => {
+    if (visualViewport.height < innerHeight * 0.85) return; // 키보드가 떠 있는 중
+    const app = $('#app'); app.style.display = 'none'; void app.offsetHeight; app.style.display = '';
+  }, 250);
+});
+
 // 앱을 닫거나 다른 앱으로 넘어갈 때 바로 저장
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { flushAll(); } });
 addEventListener('pagehide', () => flushAll());
@@ -593,6 +626,7 @@ async function start() {
   if (ui.selected && !store.get(ui.selected)) ui.selected = null;
   renderTree();
   openEditor();
+  renderAccount(); refreshAccount();
   sync.beforeRun = flushAll;
   sync.init();
   await sync.run();
