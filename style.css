@@ -230,3 +230,5 @@ html, .cm-content, #editor textarea, #chat-input { -webkit-touch-callout: none; 
 
 /* 두 손가락 클릭 순간: 선택할 수 있는 것이 아무것도 없게 */
 html.no-select, html.no-select * { -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; }
+
+.diag { margin: 0; font: 11px/1.6 ui-monospace, Menlo, monospace; color: var(--muted); white-space: pre-wrap; user-select: text; -webkit-user-select: text; }

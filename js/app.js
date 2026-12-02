@@ -632,7 +632,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.38';
+const APP_VERSION = '1.0.39';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -708,6 +708,10 @@ async function openSettings() {
       el('label', {}, '테마', themeButtons()),
       el('label', {}, sizeLabel, size),
       el('label', {}, '줄 간격', lh),
+    ),
+    el('div', { class: 'section' },
+      el('label', {}, '화면 수치 (아래 바 위치 맞추기용)'),
+      el('pre', { class: 'diag', text: screenDiag() }),
     ),
     el('div', { class: 'section' },
       el('label', {}, '단축키'),
@@ -1070,6 +1074,21 @@ document.addEventListener('pointerdown', e => {
   const v = ui.segs[0]?.view;
   if (v && searchPanelOpen(v.state) && !e.target.closest('.cm-panels')) closeSearchPanel(v);
 }, true);
+// 실제 기기 화면 수치: 아이패드에서 아래 바 위치를 정확히 맞추려고 보여줌
+function screenDiag() {
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+  document.body.append(probe); const cs = getComputedStyle(probe);
+  const safe = ['Top', 'Right', 'Bottom', 'Left'].map(k => parseFloat(cs['padding' + k]) || 0); probe.remove();
+  const r = e => document.querySelector(e)?.getBoundingClientRect();
+  const app = r('#app'), bar = r('#bottombar'), foot = r('.side-foot');
+  return [
+    `모드: ${matchMedia('(display-mode: standalone)').matches ? '홈 화면 앱' : '브라우저'} · 방향 ${innerWidth > innerHeight ? '가로' : '세로'} · 배율 ${devicePixelRatio}`,
+    `screen ${screen.width}×${screen.height} · window ${innerWidth}×${innerHeight} · visual ${Math.round(visualViewport?.width || 0)}×${Math.round(visualViewport?.height || 0)}`,
+    `안전 영역 위 ${safe[0]} · 아래 ${safe[2]} · 왼 ${safe[3]} · 오 ${safe[1]}`,
+    `앱 ${Math.round(app?.top)}~${Math.round(app?.bottom)} · 아래 바 ${Math.round(bar?.top)}~${Math.round(bar?.bottom)} · 사이드 아래 ${Math.round(foot?.top)}~${Math.round(foot?.bottom)}`,
+  ].join('\n');
+}
 function setFontSize(v) { v = Math.max(14, Math.min(28, v)); applyPrefs({ fontSize: String(v) }); }
 addEventListener('keydown', e => {
   const mod = e.metaKey || e.ctrlKey;
