@@ -44,12 +44,12 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     box.replaceChildren();
     if (!chatPrefs.key()) {
       const p = document.createElement('button'); p.className = 'chat-empty';
-      p.textContent = '설정에서 Anthropic API 키를 넣으면 여기서 Claude와 대화할 수 있어요. (지금 열린 문서를 같이 보여줍니다)';
+      p.textContent = '설정에서 API 키를 넣으면 Claude와 대화할 수 있어요.';
       p.onclick = openSettings; box.append(p); return;
     }
     if (!history.length) {
       const p = document.createElement('div'); p.className = 'chat-empty';
-      p.textContent = '지금 열린 문서를 보고 답해요. 예: "이 장면 긴장감 살려줘", "맞춤법 봐줘"';
+      p.textContent = '열린 문서를 보고 답해요. 예: "맞춤법 봐줘"';
       box.append(p);
     }
     history.forEach(m => bubble(m.role, m.content));

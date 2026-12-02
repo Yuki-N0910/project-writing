@@ -17,7 +17,14 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 const fmt = n => n.toLocaleString('ko-KR');
-const narrow = () => matchMedia('(max-width: 899px)').matches;
+const narrow = () => matchMedia('(max-width: 759px)').matches;
+const SVG = {
+  chev: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>',
+  folder: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 5.2c0-.9.7-1.7 1.7-1.7h3.2l1.6 1.8h5.8c.9 0 1.7.7 1.7 1.7v6.3c0 .9-.8 1.7-1.7 1.7H3.7c-1 0-1.7-.8-1.7-1.7z"/></svg>',
+  doc: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4.5 2.5h5.7l3.3 3.3v8c0 .9-.7 1.7-1.7 1.7H4.5c-.9 0-1.7-.8-1.7-1.7V4.2c0-.9.8-1.7 1.7-1.7z"/><path d="M10 2.6v3.4h3.4M6 9.5h6M6 12h4"/></svg>',
+  more: '<svg viewBox="0 0 18 18" fill="currentColor"><circle cx="4" cy="9" r="1.4"/><circle cx="9" cy="9" r="1.4"/><circle cx="14" cy="9" r="1.4"/></svg>',
+};
+const svgEl = (html, cls) => { const s = document.createElement('span'); s.className = cls; s.innerHTML = html; return s; };
 
 const ui = {
   selected: localStorage.getItem('writer.selected') || null,
@@ -43,12 +50,12 @@ function renderTree() {
       const isFolder = n.type === 'folder';
       const open = ui.expanded.has(n.id);
       const row = el('div', { class: 'row' + (n.id === ui.selected ? ' selected' : ''), role: 'treeitem', 'data-id': n.id, draggable: 'true' },
-        el('span', { class: 'caret', text: isFolder ? (open ? '▾' : '▸') : '' }),
-        el('span', { class: 'ico', text: isFolder ? '📁' : '📄' }),
+        isFolder ? svgEl(SVG.chev, 'caret' + (open ? ' open' : '')) : el('span', { class: 'caret' }),
+        svgEl(isFolder ? SVG.folder : SVG.doc, 'ico'),
         el('span', { class: 'name', text: n.title }),
         n.dirty && localStorage.getItem('writer.clientId') ? el('span', { class: 'dot', title: '아직 드라이브에 안 올라감' }) : null,
         el('span', { class: 'cnt', text: isFolder ? '' : (n.chars ? fmt(n.chars) : '') }),
-        el('button', { class: 'more', text: '⋯', 'data-more': '1', title: '메뉴' }),
+        (() => { const b = el('button', { class: 'more', 'data-more': '1', title: '메뉴', 'aria-label': `${n.title} 메뉴` }); b.innerHTML = SVG.more; return b; })(),
       );
       row.style.paddingLeft = (4 + depth * 16) + 'px';
       frag.append(row);
@@ -64,7 +71,7 @@ $('#tree').addEventListener('click', e => {
   const row = e.target.closest('.row'); if (!row) return;
   const id = row.dataset.id; const n = store.get(id);
   if (e.target.closest('[data-more]')) { openRowMenu(id, e.target.closest('[data-more]')); return; }
-  if (e.target.classList.contains('caret') && n.type === 'folder') { toggle(id); return; }
+  if (e.target.closest('.caret') && n.type === 'folder') { toggle(id); return; }
   if (n.type === 'folder' && id === ui.selected) toggle(id);
   select(id);
   if (narrow() && n.type === 'doc') document.body.classList.remove('side-open');
@@ -120,6 +127,12 @@ function openMenu(anchor, items) {
   // 아래쪽 버튼이면 위로 펼침
   m.style.top = (r.bottom + mh + 8 > innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + 'px';
   m.style.left = Math.max(8, Math.min(r.right - mw, innerWidth - mw - 8)) + 'px';
+  // 누른 버튼 쪽에서 펼쳐지게 (모션 줄이기 설정이면 흐려지기만)
+  const up = parseFloat(m.style.top) < r.top;
+  m.style.setProperty('--origin', `${up ? 'bottom' : 'top'} right`);
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  m.animate(reduce ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 1, transform: 'scale(1)' }],
+    { duration: 140, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' });
   setTimeout(() => document.addEventListener('pointerdown', outside, { once: true }), 0);
 }
 function outside(e) { if (!$('#menu').contains(e.target)) closeMenu(); else document.addEventListener('pointerdown', outside, { once: true }); }
@@ -186,7 +199,7 @@ async function moveDialog(id) {
     el('div', { class: 'list' },
       el('button', { type: 'button', text: '맨 위 (최상위)', onclick: () => done({ to: null }) }),
       folders.map(([f, d]) => el('button', { type: 'button', onclick: () => done({ to: f.id }) },
-        el('span', { text: '  '.repeat(d) + '📁 ' + f.title })))),
+        el('span', { text: '  '.repeat(d) + f.title })))),
     el('div', { class: 'btns' }, el('button', { type: 'button', text: '취소', onclick: () => done(null) })),
   ]);
   if (!target) return;
@@ -221,7 +234,7 @@ $('#btn-trash').onclick = async () => {
     el('p', { text: '30일 동안 보관됩니다. 드라이브에서는 드라이브 휴지통으로 이동합니다.' }),
     items.length ? el('div', { class: 'list' }, items.map(n => el('button', { type: 'button', onclick: async () => {
       await store.restore(n.id); sync.soon(); done(true);
-    } }, el('span', { text: (n.type === 'folder' ? '📁 ' : '📄 ') + n.title }), el('span', { class: 'sub', text: '복원' }))))
+    } }, el('span', { text: n.title }), el('span', { class: 'sub', text: '복원' }))))
       : el('p', { text: '비어 있어요.' }),
     el('div', { class: 'btns' }, el('button', { type: 'button', text: '닫기', onclick: () => done(null) })),
   ]);
@@ -383,7 +396,7 @@ function openEditor() {
     const frag = document.createDocumentFragment();
     const walk = (pid, depth) => {
       for (const c of store.children(pid)) {
-        if (c.type === 'folder') { frag.append(el('div', { class: 'seg-folder', text: '📁 ' + c.title })); walk(c.id, depth + 1); continue; }
+        if (c.type === 'folder') { frag.append(el('div', { class: 'seg-folder', text: c.title })); walk(c.id, depth + 1); continue; }
         const seg = makeSeg(c, false);
         ui.segs.push(seg);
         frag.append(el('div', { class: 'seg' },
@@ -452,7 +465,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = 12;
+const APP_VERSION = 13;
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
