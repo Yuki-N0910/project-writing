@@ -632,7 +632,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.44';
+const APP_VERSION = '1.0.45';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1152,16 +1152,7 @@ async function start() {
   applyPrefs();
   navigator.storage?.persist?.().catch(() => {});
   await store.load();
-  const makeSample = async () => {
-    const f = await store.create('folder', null, '내 원고');
-    const d = await store.create('doc', f.id, '첫 문서');
-    ui.expanded.add(f.id); ui.selected = d.id;
-    localStorage.setItem('writer.selected', d.id);
-    localStorage.setItem('writer.expanded', JSON.stringify([...ui.expanded]));
-  };
-  // 드라이브가 연결된 새 기기면 예시를 만들지 않고 드라이브 원고를 먼저 받아온다
-  const linked = localStorage.getItem('writer.clientId') && drive.hasValidToken();
-  if (!store.all().length && !linked) await makeSample();
+  // 예시 폴더('내 원고')는 만들지 않음: 새 기기에서 로그인하면 드라이브의 원고를 그대로 받아옴
   if (ui.selected && !store.get(ui.selected)) ui.selected = null;
   renderTree();
   openEditor();
@@ -1191,7 +1182,6 @@ async function start() {
   sync.beforeRun = flushAll;
   sync.init();
   await sync.run();
-  if (!store.all().length) { await makeSample(); renderTree(); openEditor(); }
   if (narrow() && !ui.selected) document.body.classList.add('side-open');
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const hadController = !!navigator.serviceWorker.controller;

@@ -94,15 +94,21 @@ export const drive = {
     return (await this.req(url, { method: id ? 'PATCH' : 'POST', body, headers: { 'Content-Type': `multipart/related; boundary=${BOUNDARY}` } })).json();
   },
 
+  // 내 드라이브 / Writing Something / 프로젝트 폴더
+  // 새 기기에서 로그인하면 이 구조를 찾아서 그대로 띄우고, 없을 때만 새로 만든다.
   async ensureRoot() {
-    const q = encodeURIComponent(`appProperties has { key='writerRole' and value='root' } and trashed=false`);
-    const r = await (await this.req(`${API}/files?q=${q}&fields=files(id,name)&spaces=drive`)).json();
-    if (r.files?.length) return r.files[0].id;
-    const f = await (await this.req(`${API}/files?fields=id`, {
+    const mk = async (name, role, parent) => (await this.req(`${API}/files?fields=${FIELDS}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: localStorage.getItem('writer.projectName') || '원고', mimeType: FOLDER, appProperties: { writerRole: 'root' } }),
+      body: JSON.stringify({ name, mimeType: FOLDER, appProperties: { writerRole: role }, ...(parent ? { parents: [parent] } : {}) }),
     })).json();
-    return f.id;
+    const container = (await this.findRole('container')) || (await mk('Writing Something', 'container'));
+    let root = await this.findRole('root');
+    if (!root) root = await mk(localStorage.getItem('writer.projectName') || '원고', 'root', container.id);
+    else if (!root.parents?.includes(container.id)) {
+      // 예전 버전이 내 드라이브 맨 위에 만든 프로젝트 폴더를 Writing Something 안으로 옮김
+      await this.update(root.id, { addParent: container.id, removeParent: root.parents?.[0] });
+    }
+    return root.id;
   },
 
   async listAll() {

@@ -261,3 +261,7 @@ html.no-select, html.no-select * { -webkit-user-select: none !important; user-se
 @media (pointer: coarse) { .side-float { width: 40px; height: 40px; top: calc(var(--safe-top) + 32px + (var(--tap) - 40px) / 2); } }
 @media (min-width: 760px) { body.side-hidden .side-float { display: grid; } }
 @media (max-width: 759px) { body:not(.side-open) .side-float { display: grid; } }
+
+/* 스크롤바는 보이지 않게 (스크롤은 그대로 됨) */
+* { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }

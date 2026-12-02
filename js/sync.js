@@ -214,7 +214,10 @@ export const sync = {
         if (this.beforeRun) await this.beforeRun();
         setStatus('syncing');
         let rootId = await db.getMeta('driveRoot');
-        if (!rootId) { rootId = await drive.ensureRoot(); await db.setMeta('driveRoot', rootId); }
+        if (!rootId || !localStorage.getItem('writer.containerOk')) {
+          rootId = await drive.ensureRoot(); await db.setMeta('driveRoot', rootId);
+          localStorage.setItem('writer.containerOk', '1');
+        }
         // 사이드바 맨 위 이름 = 드라이브 최상위 폴더 이름
         const local = localStorage.getItem('writer.projectName');
         if (localStorage.getItem('writer.projectNamePending') && local) {
