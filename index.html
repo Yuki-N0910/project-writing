@@ -49,8 +49,8 @@
     <div class="resizer v" id="rz-side" role="separator" aria-orientation="vertical" aria-label="사이드바 폭 조절" title="끌어서 크기 조절 · 두 번 눌러 원래대로"></div>
   </aside>
   <main id="main">
-    <!-- 문서 제목: 사이드바 프로젝트 이름 줄과 같은 높이, 본문 위 가운데 -->
-    <div id="doc-head"><input id="title" placeholder="제목" autocomplete="off" spellcheck="false" aria-label="문서 제목"></div>
+    <!-- 본문 시작 높이를 프로젝트 이름 줄에 맞추는 여백 (제목은 아래 바 가운데) -->
+    <div id="doc-head"></div>
     <!-- 본문 폭 조절 손잡이: 본문 양옆을 누르면 선이 나오고, 끌어서 폭 조절, 놓으면 사라짐 -->
     <div class="measure-handle left" id="mh-left" aria-label="본문 폭 조절"></div>
     <div class="measure-handle right" id="mh-right" aria-label="본문 폭 조절"></div>
@@ -61,6 +61,7 @@
     <footer id="bottombar">
       <span id="save-state" hidden></span>
       <button id="sync-chip" class="chip" title="동기화"></button>
+      <input id="title" placeholder="제목" autocomplete="off" spellcheck="false" aria-label="문서 제목">
       <span id="count-total"></span>
       <span id="count-doc"></span>
       <button id="btn-settings" class="icon" title="설정" aria-label="설정"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>

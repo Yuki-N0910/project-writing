@@ -95,10 +95,16 @@ body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right
 /* 사이드바가 보이면 동기화 표시는 계정 옆 점으로 대신함 */
 @media (min-width: 760px) { body:not(.side-hidden) #bottombar #sync-chip { display: none; } }
 
-#doc-head { flex: none; height: calc(32px + var(--tap)); padding-top: 32px; display: flex; justify-content: center; }
-#doc-head[hidden] { display: none; }
-#title { width: min(var(--measure), 100%); text-align: center; font: inherit; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); background: none; border: 0;
-  outline: none; padding: 0 24px; height: var(--tap); }
+#doc-head { flex: none; height: 32px; }
+/* 제목: 아래 바 가운데에 옅게. 글을 쓰는 동안엔 사라졌다가 포인터를 움직이면 돌아옴 */
+#bottombar { position: relative; }
+#title { position: absolute; left: 50%; top: 0; height: var(--bar-h); transform: translateX(-50%); width: min(34%, 360px);
+  text-align: center; text-overflow: ellipsis; font: inherit; font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--muted);
+  background: none; border: 0; outline: none; padding: 0 8px; transition: opacity 300ms ease-out, color 150ms ease-out; }
+#title:hover, #title:focus { color: var(--text); }
+#title:disabled { visibility: hidden; }
+body.typing #title:not(:focus) { opacity: 0; pointer-events: none; }
+@media (max-width: 759px) { #title { display: none; } }
 .chip { font-size: 12px; min-height: 32px; padding: 0 8px; border: 0; color: var(--muted); white-space: nowrap; flex: none; }
 .chip.synced { color: var(--ok); } .chip.syncing { color: var(--accent); }
 .chip.auth, .chip.offline { color: var(--warn); } .chip.error { color: var(--bad); }
@@ -269,7 +275,7 @@ html.no-select, html.no-select * { -webkit-user-select: none !important; user-se
 *::-webkit-scrollbar { display: none; width: 0; height: 0; }
 
 /* 본문 폭 손잡이: 본문 글자 가장자리(= 가운데 ± 폭/2 − 안쪽 여백 24px)에 투명하게 깔림 */
-.measure-handle { position: absolute; z-index: 5; top: calc(var(--safe-top) + 32px + var(--tap)); bottom: calc(var(--bar-h) + var(--safe-bottom));
+.measure-handle { position: absolute; z-index: 5; top: calc(var(--safe-top) + 32px); bottom: calc(var(--bar-h) + var(--safe-bottom));
   width: 32px; touch-action: none; cursor: col-resize; }
 .measure-handle.left { left: max(0px, calc(50% - var(--measure) / 2 + 24px - 30px)); }
 .measure-handle.right { right: max(0px, calc(50% - var(--measure) / 2 + 24px - 30px)); }

@@ -586,6 +586,11 @@ $('#title').addEventListener('change', async () => {
   await store.rename(ui.selected, $('#title').value);
   refreshTitle(); sync.soon();
 });
+// 글을 쓰는 동안 아래 바 제목을 숨기고, 포인터를 움직이거나 누르면 다시 보임
+$('#editor-wrap').addEventListener('keydown', e => { if (!e.metaKey && !e.ctrlKey) document.body.classList.add('typing'); }, true);
+const showTitle = () => document.body.classList.remove('typing');
+document.addEventListener('pointermove', showTitle, { passive: true });
+document.addEventListener('pointerdown', showTitle, { passive: true });
 $('#title').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ui.segs[0]?.focus(); }
 });
@@ -632,7 +637,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.48';
+const APP_VERSION = '1.0.49';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
