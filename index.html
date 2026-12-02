@@ -25,6 +25,14 @@
       <button id="btn-trash" class="mini" title="휴지통">휴지통</button>
     </div>
     <div id="tree" role="tree"></div>
+    <section id="chat">
+      <div class="chat-head"><span>Claude</span><button id="chat-clear" class="mini" title="대화 지우기">새 대화</button></div>
+      <div id="chat-msgs"></div>
+      <div class="chat-input-row">
+        <textarea id="chat-input" rows="1" placeholder="Claude에게 물어보기" autocapitalize="off" spellcheck="false"></textarea>
+        <button id="chat-send">보내기</button>
+      </div>
+    </section>
     <div class="side-foot">
       <button id="account" class="account" title="계정 / 설정">
         <span class="avatar" id="acc-avatar"></span>

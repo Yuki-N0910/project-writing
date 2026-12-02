@@ -1,6 +1,7 @@
 import { store, countChars } from './store.js';
 import { sync } from './sync.js';
 import { drive } from './drive.js';
+import { initChat, chatPrefs, MODELS } from './chat.js';
 import { EditorView, EditorState, keymap, drawSelection, history, historyKeymap, defaultKeymap } from './vendor-cm.js';
 
 const $ = s => document.querySelector(s);
@@ -451,7 +452,8 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = 10;
+const APP_VERSION = 11;
+let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
   const chip = $('#sync-chip');
@@ -483,6 +485,10 @@ async function openSettings() {
   size.oninput = () => applyPrefs({ fontSize: size.value });
   const lh = el('select', {}, ['1.6', '1.85', '2.1', '2.4'].map(v => { const o = el('option', { value: v, text: v }); if (v === (localStorage.getItem('writer.lineHeight') || '1.85')) o.selected = true; return o; }));
   lh.onchange = () => applyPrefs({ lineHeight: lh.value });
+  const apiKey = el('input', { type: 'text', value: chatPrefs.key(), placeholder: 'sk-ant-…', autocomplete: 'off' });
+  apiKey.onchange = () => { chatPrefs.setKey(apiKey.value.trim()); chat?.render(); };
+  const model = el('select', {}, MODELS.map(([v, label]) => { const o = el('option', { value: v, text: label }); if (v === chatPrefs.model()) o.selected = true; return o; }));
+  model.onchange = () => chatPrefs.setModel(model.value);
   await modal(done => [
     el('h3', { text: '설정' }),
     el('div', { class: 'section' },
@@ -497,6 +503,11 @@ async function openSettings() {
           if (v) drive.hasValidToken() ? (await flushAll(), sync.run()) : connectDrive(false);
           else sync.run();
         } })),
+    ),
+    el('div', { class: 'section' },
+      el('label', {}, 'Claude 대화용 Anthropic API 키', apiKey),
+      el('label', {}, '모델', model),
+      el('p', { text: 'console.anthropic.com에서 발급한 키를 넣으세요. Claude 구독(Max)과 별도로 사용한 만큼 요금이 나가요. 키는 이 기기에만 저장돼요.' }),
     ),
     el('div', { class: 'section' },
       el('label', {}, '테마', themeButtons()),
@@ -632,6 +643,23 @@ async function start() {
   renderTree();
   openEditor();
   renderAccount(); refreshAccount();
+  chat = initChat({
+    isRepeatChar, openSettings,
+    async getContext() {
+      const n = store.get(ui.selected);
+      if (!n || n.deleted) return null;
+      await flushAll();
+      let text = n.type === 'doc' ? (ui.segs[0]?.loaded ? ui.segs[0].get() : await store.getText(n.id)) : await store.exportPlainText(n.id);
+      if (text.length > 150000) text = text.slice(0, 150000) + '\n…(이하 생략)';
+      return { title: n.title, text };
+    },
+    insertAtCursor(t) {
+      const seg = ui.focused || ui.segs[0];
+      if (!seg || !seg.loaded) return;
+      if (seg.view) { seg.view.dispatch({ ...seg.view.state.replaceSelection(t), scrollIntoView: true, userEvent: 'input.paste' }); seg.view.focus(); }
+      else { seg.ta.setRangeText(t, seg.ta.selectionStart, seg.ta.selectionEnd, 'end'); seg.ta.dispatchEvent(new Event('input')); seg.ta.focus(); }
+    },
+  });
   sync.beforeRun = flushAll;
   sync.init();
   await sync.run();
