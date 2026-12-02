@@ -535,6 +535,7 @@ function updateCounts() {
 // 다른 기기에서 바뀐 문서가 지금 열려 있으면
 store.on(async (kind, id) => {
   if (kind === 'tree') { renderTreeSoon(); return; }
+  if (kind === 'icon') { applyIcon(); return; }
   if (kind === 'project') { if (!projectName.isContentEditable) projectName.textContent = localStorage.getItem('writer.projectName') || '원고'; return; }
   if (kind !== 'remote') return;
   const seg = ui.segs.find(s => s.id === id);
@@ -558,7 +559,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.25';
+const APP_VERSION = '1.0.26';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -619,7 +620,7 @@ async function openSettings() {
     ),
     el('div', { class: 'section' },
       el('label', {}, '앱 아이콘', iconPicker()),
-      el('p', { text: '홈 화면 아이콘은 홈 화면에서 지웠다가 다시 추가해야 바뀌어요. 지우기 전에 드라이브 연결이나 백업을 먼저 해두세요.' }),
+      el('p', { text: '고른 아이콘은 드라이브에도 저장돼서, 다른 기기에서 같은 계정으로 연결하면 같은 아이콘이 돼요. 홈 화면 아이콘은 연결한 다음에 홈 화면에 추가해야 반영돼요.' }),
     ),
     el('div', { class: 'section' },
       el('label', {}, '테마', themeButtons()),
@@ -708,16 +709,23 @@ function drawPresetIcon([, bg, page, line], size = 180) {
   g.globalAlpha = 1; g.fillStyle = line; g.beginPath(); g.roundRect(172 * s, 308 * s, 150 * s, 16 * s, 8 * s); g.fill();
   return c.toDataURL('image/png');
 }
-function currentIcon() {
+function currentIcon(size = 180) {
   const custom = localStorage.getItem('writer.iconCustom');
   const id = localStorage.getItem('writer.icon') || 'graphite';
   if (id === 'custom' && custom) return custom;
-  return drawPresetIcon(ICON_PRESETS.find(p => p[0] === id) || ICON_PRESETS[0]);
+  return drawPresetIcon(ICON_PRESETS.find(p => p[0] === id) || ICON_PRESETS[0], size);
+}
+// 아이콘을 바꾸면 드라이브에도 올림 (기본 아이콘도 '기본으로 되돌림'을 다른 기기에 알리려고 올림)
+function iconChanged() {
+  applyIcon();
+  localStorage.setItem('writer.iconPng', currentIcon(512));
+  localStorage.setItem('writer.iconPending', '1');
+  sync.soon(500);
 }
 let manifestUrl = null;
 function applyIcon() {
   const id = localStorage.getItem('writer.icon') || 'graphite';
-  if (id === 'graphite') return; // 기본 아이콘은 파일 그대로
+  if (id === 'graphite') { document.querySelector('link[rel=apple-touch-icon]').href = 'icon-180.png'; document.querySelector('link[rel=icon]').href = 'icon.svg'; document.querySelector('link[rel=manifest]').href = 'manifest.webmanifest'; return; }
   const url = currentIcon();
   document.querySelector('link[rel=apple-touch-icon]').href = url;
   document.querySelector('link[rel=icon]').href = url;
@@ -731,7 +739,7 @@ function applyIcon() {
 function iconPicker() {
   const cur = localStorage.getItem('writer.icon') || 'graphite';
   const box = el('div', { class: 'icon-grid' });
-  const pick = (id, btn) => { localStorage.setItem('writer.icon', id); box.querySelectorAll('.icon-opt').forEach(b => b.classList.toggle('on', b === btn)); applyIcon(); if (id === 'graphite') location.reload(); };
+  const pick = (id, btn) => { localStorage.setItem('writer.icon', id); box.querySelectorAll('.icon-opt').forEach(b => b.classList.toggle('on', b === btn)); iconChanged(); };
   ICON_PRESETS.forEach(p => {
     const b = el('button', { type: 'button', class: 'icon-opt' + (p[0] === cur ? ' on' : ''), 'aria-label': `${p[0]} 아이콘` }, el('img', { src: drawPresetIcon(p, 96), alt: '' }));
     b.onclick = () => pick(p[0], b); box.append(b);
@@ -750,7 +758,7 @@ $('#icon-file').onchange = async e => {
   const m = Math.min(img.naturalWidth, img.naturalHeight);
   c.getContext('2d').drawImage(img, (img.naturalWidth - m) / 2, (img.naturalHeight - m) / 2, m, m, 0, 0, size, size);
   localStorage.setItem('writer.iconCustom', c.toDataURL('image/png')); localStorage.setItem('writer.icon', 'custom');
-  URL.revokeObjectURL(img.src); applyIcon();
+  URL.revokeObjectURL(img.src); iconChanged();
   if ($('#modal').open) { $('#modal').close(); openSettings(); }
 };
 

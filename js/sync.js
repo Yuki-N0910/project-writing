@@ -86,6 +86,27 @@ async function pull(rootId) {
   store.notify('tree');
 }
 
+// 앱 아이콘: 드라이브 최상위 폴더에 '앱 아이콘.png'로 저장. 다른 기기에서 같은 계정으로 로그인하면 그대로 받아옴
+async function syncIcon(rootId) {
+  const remote = await drive.findRole('icon');
+  if (localStorage.getItem('writer.iconPending')) {
+    const iconId = localStorage.getItem('writer.icon') || 'graphite';
+    const png = localStorage.getItem('writer.iconPng');
+    if (png) {
+      const r = await drive.uploadImage({ id: remote?.id, name: '앱 아이콘.png', parent: rootId, props: { writerRole: 'icon', iconId }, dataUrl: png });
+      localStorage.setItem('writer.iconRemoteVersion', r.version);
+    }
+    localStorage.removeItem('writer.iconPending');
+    return;
+  }
+  if (!remote || remote.version === localStorage.getItem('writer.iconRemoteVersion')) return;
+  const iconId = remote.appProperties?.iconId || 'custom';
+  if (iconId === 'custom') localStorage.setItem('writer.iconCustom', await drive.downloadDataUrl(remote.id));
+  localStorage.setItem('writer.icon', iconId);
+  localStorage.setItem('writer.iconRemoteVersion', remote.version);
+  store.notify('icon');
+}
+
 function depth(n) { let d = 0; for (let p = n.parentId; p; p = store.get(p)?.parentId) d++; return d; }
 
 async function push(rootId) {
@@ -178,6 +199,7 @@ export const sync = {
           const meta = await drive.getMeta(rootId);
           if (meta.name && meta.name !== local) { localStorage.setItem('writer.projectName', meta.name); store.notify('project'); }
         }
+        await syncIcon(rootId);
         await pull(rootId);
         await push(rootId);
         setStatus('synced', new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }));

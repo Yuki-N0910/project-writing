@@ -76,6 +76,24 @@ export const drive = {
     return r.user || null;
   },
 
+  // 앱 설정 파일(아이콘 등)은 원고 목록에 섞이지 않게 app=writer 표시 없이 writerRole로만 구분
+  async findRole(role) {
+    const q = encodeURIComponent(`appProperties has { key='writerRole' and value='${role}' } and trashed=false`);
+    const r = await (await this.req(`${API}/files?q=${q}&fields=files(${FIELDS})&spaces=drive`)).json();
+    return r.files?.[0] || null;
+  },
+  async downloadDataUrl(id) {
+    const blob = await (await this.req(`${API}/files/${id}?alt=media`)).blob();
+    return new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); });
+  },
+  async uploadImage({ id, name, parent, props, dataUrl }) {
+    const blob = await (await fetch(dataUrl)).blob();
+    const meta = id ? { name, appProperties: props } : { name, parents: [parent], appProperties: props, mimeType: blob.type };
+    const body = new Blob([`--${BOUNDARY}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${BOUNDARY}\r\nContent-Type: ${blob.type}\r\n\r\n`, blob, `\r\n--${BOUNDARY}--`]);
+    const url = id ? `${UPLOAD}/files/${id}?uploadType=multipart&fields=${FIELDS}` : `${UPLOAD}/files?uploadType=multipart&fields=${FIELDS}`;
+    return (await this.req(url, { method: id ? 'PATCH' : 'POST', body, headers: { 'Content-Type': `multipart/related; boundary=${BOUNDARY}` } })).json();
+  },
+
   async ensureRoot() {
     const q = encodeURIComponent(`appProperties has { key='writerRole' and value='root' } and trashed=false`);
     const r = await (await this.req(`${API}/files?q=${q}&fields=files(id,name)&spaces=drive`)).json();
