@@ -395,9 +395,10 @@ function attachMouseControl(view) {
   };
   dom.addEventListener('pointerdown', e => {
     lastPointerMouse = e.pointerType === 'mouse';
+    if (e.button === 2 || (e.buttons & 2)) { secondaryGuard(e); return; }
     if (!lastPointerMouse || dom.getAttribute('contenteditable') !== 'true') return;
     e.preventDefault(); e.stopPropagation();
-    if (e.button !== 0) return; // 보조 클릭(두 손가락 클릭)은 아무 일도 안 함
+    if (e.button !== 0) return;
     const pos = posAt(e); if (pos == null) return;
     view.focus();
     const n = clickCount(e);
@@ -415,7 +416,28 @@ function attachMouseControl(view) {
   const up = () => { dragAnchor = null; };
   dom.addEventListener('pointerup', up, true); dom.addEventListener('pointercancel', up, true);
   for (const t of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']) {
-    dom.addEventListener(t, e => { if (lastPointerMouse || t === 'contextmenu') { e.preventDefault(); e.stopPropagation(); } }, true);
+    dom.addEventListener(t, e => {
+      if (t === 'contextmenu' || (t === 'mousedown' && e.button === 2)) { secondaryGuard(e); return; }
+      if (lastPointerMouse) { e.preventDefault(); e.stopPropagation(); }
+    }, true);
+  }
+  // 두 손가락 클릭(보조 클릭): 그 순간 글자 영역을 잠깐 '편집 불가'로 바꿔서
+  // 아이패드가 편집 메뉴·Writing Tools를 띄울 대상이 없게 한 뒤, 커서 위치 그대로 되돌림
+  let guardTimer = null, saved = null;
+  function secondaryGuard(e) {
+    e.preventDefault(); e.stopPropagation();
+    if (!guardTimer) {
+      saved = view.state.selection;
+      dom.setAttribute('contenteditable', 'false');
+      getSelection()?.removeAllRanges();
+    }
+    clearTimeout(guardTimer);
+    guardTimer = setTimeout(() => {
+      guardTimer = null;
+      dom.setAttribute('contenteditable', 'true');
+      view.focus();
+      if (saved) view.dispatch({ selection: saved });
+    }, 450);
   }
 }
 
@@ -436,7 +458,7 @@ function makeCmSeg(node) {
   });
   const make = doc => EditorState.create({ doc, extensions: [repeatKeys,
     history(), drawSelection(), search({ top: true }), highlightSelectionMatches(), keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap]), EditorView.lineWrapping, cmTheme, listener, cmPhrases,
-    EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' }),
+    EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', writingsuggestions: 'false' }),
   ] });
   seg.view = new EditorView({ state: make(''), parent: host });
   attachMouseControl(seg.view);
@@ -606,7 +628,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.34';
+const APP_VERSION = '1.0.35';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {

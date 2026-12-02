@@ -224,8 +224,6 @@ html, .cm-content, #editor textarea, #chat-input { -webkit-touch-callout: none; 
 #deploy { position: fixed; z-index: 36; top: calc(var(--safe-top) + 32px); height: var(--tap); line-height: var(--tap); right: 16px; font-size: 12px; color: var(--accent);
   font-variant-numeric: tabular-nums; pointer-events: none; }
 
-/* 하단 빈 띠 대책: 화면 아래 바깥까지 본문색 판을 깔아 둠 (페이지가 그 영역을 그릴 수 있는 경우 덮어짐) */
-body::after { content: ""; position: fixed; left: 0; right: 0; bottom: -240px; height: 240px; background: var(--bg); pointer-events: none; z-index: 0; }
 
 /* 겹치는 이름 뒤 출처 표시 (이름 칸 안에 작게) */
 .row .origin { font-size: 11px; color: var(--muted); margin-left: 4px; }
