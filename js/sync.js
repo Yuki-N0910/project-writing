@@ -107,6 +107,28 @@ async function syncIcon(rootId) {
   store.notify('icon');
 }
 
+// 기기 사이에 공유할 설정(GitHub 읽기 토큰 등): 드라이브 프로젝트 폴더의 '앱 설정.json'
+const SHARED = ['writer.ghToken'];
+async function syncSettings(rootId) {
+  const remote = await drive.findRole('settings');
+  if (localStorage.getItem('writer.settingsPending')) {
+    const data = Object.fromEntries(SHARED.map(k => [k, localStorage.getItem(k) || '']));
+    const json = JSON.stringify(data, null, 2);
+    const dataUrl = 'data:application/json;base64,' + btoa(unescape(encodeURIComponent(json)));
+    const r = await drive.uploadImage({ id: remote?.id, name: '앱 설정.json', parent: rootId, props: { writerRole: 'settings' }, dataUrl });
+    localStorage.setItem('writer.settingsRemoteVersion', r.version);
+    localStorage.removeItem('writer.settingsPending');
+    return;
+  }
+  if (!remote || remote.version === localStorage.getItem('writer.settingsRemoteVersion')) return;
+  try {
+    const data = JSON.parse(await drive.download(remote.id));
+    for (const k of SHARED) { if (data[k]) localStorage.setItem(k, data[k]); else localStorage.removeItem(k); }
+    localStorage.setItem('writer.settingsRemoteVersion', remote.version);
+    store.notify('settings');
+  } catch {}
+}
+
 function depth(n) { let d = 0; for (let p = n.parentId; p; p = store.get(p)?.parentId) d++; return d; }
 
 async function push(rootId) {
@@ -200,6 +222,7 @@ export const sync = {
           if (meta.name && meta.name !== local) { localStorage.setItem('writer.projectName', meta.name); store.notify('project'); }
         }
         await syncIcon(rootId);
+        await syncSettings(rootId);
         await pull(rootId);
         await push(rootId);
         setStatus('synced', new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }));

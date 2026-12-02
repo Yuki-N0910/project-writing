@@ -117,7 +117,7 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 #modal-form { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
 #modal-form h3 { margin: 0 0 2px; font-size: 17px; }
 #modal-form p { white-space: pre-wrap; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
-#modal-form input[type=text], #modal-form select { font: inherit; font-size: 16px; padding: 9px 10px; border-radius: 8px;
+#modal-form input[type=text], #modal-form input[type=password], #modal-form select { font: inherit; font-size: 16px; padding: 9px 10px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--bg); color: var(--text); width: 100%; }
 #modal-form label { font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
 .btns { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }

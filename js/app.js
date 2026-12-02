@@ -536,6 +536,7 @@ function updateCounts() {
 store.on(async (kind, id) => {
   if (kind === 'tree') { renderTreeSoon(); return; }
   if (kind === 'icon') { applyIcon(); return; }
+  if (kind === 'settings') { deployEtag = null; checkDeploy(); return; }
   if (kind === 'project') { if (!projectName.isContentEditable) projectName.textContent = localStorage.getItem('writer.projectName') || '원고'; return; }
   if (kind !== 'remote') return;
   const seg = ui.segs.find(s => s.id === id);
@@ -559,7 +560,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.30';
+const APP_VERSION = '1.0.32';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -593,6 +594,9 @@ async function openSettings() {
   size.oninput = () => { applyPrefs({ fontSize: size.value }); sizeLabel.textContent = `글자 크기 (${size.value}px)`; };
   const lh = el('select', {}, ['1.6', '1.85', '2.1', '2.4'].map(v => { const o = el('option', { value: v, text: v }); if (v === (localStorage.getItem('writer.lineHeight') || '1.85')) o.selected = true; return o; }));
   lh.onchange = () => applyPrefs({ lineHeight: lh.value });
+  const ghTok = el('input', { type: 'password', value: localStorage.getItem('writer.ghToken') || '', placeholder: 'github_pat_…', autocomplete: 'off' });
+  ghTok.onchange = () => { const v = ghTok.value.trim(); v ? localStorage.setItem('writer.ghToken', v) : localStorage.removeItem('writer.ghToken');
+    localStorage.setItem('writer.settingsPending', '1'); sync.soon(500); deployEtag = null; deployTokenBad = false; checkDeploy(); };
   const apiKey = el('input', { type: 'text', value: chatPrefs.key(), placeholder: 'sk-ant-…', autocomplete: 'off' });
   apiKey.onchange = () => { chatPrefs.setKey(apiKey.value.trim()); chat?.render(); };
   const model = el('select', {}, MODELS.map(([v, label]) => { const o = el('option', { value: v, text: label }); if (v === chatPrefs.model()) o.selected = true; return o; }));
@@ -602,6 +606,9 @@ async function openSettings() {
     el('div', { class: 'section' },
       el('label', {}, '구글 드라이브 OAuth 클라이언트 ID', cid),
       el('p', { text: `구글 콘솔에 넣을 주소: ${redirectUri()}` }),
+      el('label', {}, 'GitHub 읽기 토큰 (업데이트 표시용)', ghTok),
+      el('p', { text: deployTokenBad ? '토큰이 맞지 않거나 만료됐어요. 새로 발급해서 넣어주세요.'
+        : '넣으면 배포 확인 한도가 시간당 60회(같은 와이파이 합산)에서 5,000회(계정 기준)로 늘어나요. 드라이브의 "앱 설정.json"에도 저장돼서, 다른 기기에서 같은 계정으로 연결하면 자동으로 들어가요.' }),
       el('p', { text: drive.hasValidToken() ? '드라이브에 연결되어 있어요. 원고는 드라이브에서 사이드바 맨 위 이름과 같은 폴더에 .txt 파일로 저장돼요.' : '연결하면 원고가 드라이브에서 사이드바 맨 위 이름과 같은 폴더에 .txt 파일로 저장돼요. 이 앱이 만든 파일만 접근해요.' }),
       el('div', { class: 'btns' },
         drive.hasValidToken() ? el('button', { type: 'button', text: '연결 해제', onclick: () => { drive.disconnect(); localStorage.removeItem('writer.user'); renderAccount(); sync.run(); done(); } }) : null,
@@ -809,7 +816,7 @@ const repo = (() => {
   return m && name ? `${m[1]}/${name}` : null;
 })();
 const fmtElapsed = s => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
-let deployStart = null, deployTick = null, deployTimer = null, wasDeploying = false, deployEtag = null, deployLast = null, deploySha = null, deployVer = '';
+let deployStart = null, deployTick = null, deployTimer = null, wasDeploying = false, deployEtag = null, deployLast = null, deploySha = null, deployVer = '', deployTokenBad = false;
 async function checkDeploy() {
   clearTimeout(deployTimer);
   if (!repo || document.visibilityState !== 'visible' || !navigator.onLine) { deployTimer = setTimeout(checkDeploy, 90_000); return; }
@@ -818,8 +825,12 @@ async function checkDeploy() {
     // ETag(앱을 다시 열어도 유지)로 '바뀐 게 없음(304)' 응답을 받으면 GitHub 요청 한도(시간당 60회)에서 빠지지 않음
     const saved = JSON.parse(localStorage.getItem('writer.deployCache') || 'null');
     if (saved && !deployEtag) { deployEtag = saved.etag; deployLast = saved.last; }
-    const r = await fetch(`https://api.github.com/repos/${repo}/actions/runs?per_page=5`, { cache: 'no-store',
-      headers: deployEtag ? { 'If-None-Match': deployEtag } : {} });
+    const gh = localStorage.getItem('writer.ghToken'); // 읽기 전용 토큰이 있으면 한도가 계정 기준 시간당 5,000회
+    const headers = {};
+    if (deployEtag) headers['If-None-Match'] = deployEtag;
+    if (gh) headers.Authorization = `Bearer ${gh}`;
+    const r = await fetch(`https://api.github.com/repos/${repo}/actions/runs?per_page=5`, { cache: 'no-store', headers });
+    if (r.status === 401 && gh) { deployTokenBad = true; }
     if (r.status === 304) active = deployLast;
     else if (r.ok) {
       deployEtag = r.headers.get('ETag');
@@ -844,11 +855,11 @@ async function checkDeploy() {
     const tick = () => { el2.textContent = `Update${deployVer ? ' v' + deployVer : ''} (${fmtElapsed(Math.max(0, Math.round((Date.now() - deployStart) / 1000)))})`; };
     tick(); el2.hidden = false;
     clearInterval(deployTick); deployTick = setInterval(tick, 1000);
-    deployTimer = setTimeout(checkDeploy, 10_000);
+    deployTimer = setTimeout(checkDeploy, localStorage.getItem('writer.ghToken') ? 5_000 : 10_000);
   } else {
     clearInterval(deployTick); el2.hidden = true;
     if (wasDeploying) { wasDeploying = false; navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); }
-    deployTimer = setTimeout(checkDeploy, 30_000);
+    deployTimer = setTimeout(checkDeploy, localStorage.getItem('writer.ghToken') ? 10_000 : 30_000);
   }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkDeploy(); });
