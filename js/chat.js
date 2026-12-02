@@ -19,9 +19,78 @@ try { sessions = JSON.parse(localStorage.getItem(SESS)) || []; } catch {}
 try { const old = JSON.parse(localStorage.getItem(HIST)); if (old?.length && !sessions.length) { sessions = [{ id: 's' + Date.now(), title: old[0].content.slice(0, 40), updatedAt: Date.now(), messages: old }]; localStorage.removeItem(HIST); } } catch {}
 let current = null; // 열린 세션 id (null이면 목록)
 let history = [];
+/* 답변의 마크다운(**굵게**, *기울임*, `코드`, # 제목, - 목록, > 인용, ``` 코드 블록)을 화면용으로 바꿈.
+   먼저 HTML을 전부 이스케이프하므로 답변 안의 태그는 글자로만 보임. */
+const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const inline = t => esc(t)
+  .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+  .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+  .replace(/__([^_\n]+?)__/g, '<strong>$1</strong>')
+  .replace(/(^|[^*])\*([^*\s][^*\n]*?)\*(?!\*)/g, '$1<em>$2</em>')
+  .replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
+export function md(src) {
+  const lines = src.replace(/\r/g, '').split('\n'); const out = []; let list = null, para = [];
+  const flushPara = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };
+  const flushList = () => { if (list) { out.push(`<${list.tag}>` + list.items.map(i => '<li>' + inline(i) + '</li>').join('') + `</${list.tag}>`); list = null; } };
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]; let m;
+    if (/^\s*```/.test(l)) { flushPara(); flushList(); const code = []; while (++i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i]); out.push('<pre><code>' + esc(code.join('\n')) + '</code></pre>'); continue; }
+    if (!l.trim()) { flushPara(); flushList(); continue; }
+    if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { flushPara(); flushList(); out.push(`<h${Math.min(m[1].length + 2, 6)}>${inline(m[2])}</h${Math.min(m[1].length + 2, 6)}>`); continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { flushPara(); flushList(); out.push('<hr>'); continue; }
+    if ((m = l.match(/^\s*>\s?(.*)$/))) { flushPara(); flushList(); out.push('<blockquote>' + inline(m[1]) + '</blockquote>'); continue; }
+    if ((m = l.match(/^\s*[-*•]\s+(.*)$/)) || (m = l.match(/^\s*\d+[.)]\s+(.*)$/))) {
+      const tag = /^\s*\d/.test(l) ? 'ol' : 'ul'; flushPara();
+      if (list && list.tag !== tag) flushList(); if (!list) list = { tag, items: [] };
+      list.items.push(m[1]); continue;
+    }
+    flushList(); para.push(l);
+  }
+  flushPara(); flushList();
+  return out.join('');
+}
+// 길게 누르기(0.5초): 손가락·트랙패드·마우스 모두. 움직이면 취소. 복사는 손을 뗄 때 실행(아이패드 클립보드 허용 조건)
+function longPress(el, { onArm, onFire }) {
+  let t = null, sx = 0, sy = 0, armed = false, pid = null;
+  const cancel = () => { clearTimeout(t); t = null; el.classList.remove('pressing'); };
+  el.addEventListener('pointerdown', e => {
+    if (e.button > 0) return;
+    pid = e.pointerId; sx = e.clientX; sy = e.clientY; armed = false; el.classList.add('pressing');
+    t = setTimeout(() => { t = null; armed = true; el.classList.remove('pressing'); onArm?.(); }, 500);
+  });
+  el.addEventListener('pointermove', e => { if (e.pointerId === pid && t && Math.hypot(e.clientX - sx, e.clientY - sy) > 8) cancel(); });
+  el.addEventListener('pointerup', e => {
+    if (e.pointerId !== pid) return; cancel();
+    if (armed) { armed = false; el.dataset.lpDone = '1'; setTimeout(() => delete el.dataset.lpDone, 400); onFire(); }
+  });
+  el.addEventListener('pointercancel', () => { cancel(); armed = false; });
+  el.addEventListener('click', e => { if (el.dataset.lpDone) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+}
+function copyText(text) {
+  const fallback = () => { const ta = document.createElement('textarea'); ta.value = text; ta.style.cssText = 'position:fixed;opacity:0;top:0'; document.body.append(ta); ta.select(); try { document.execCommand('copy'); } catch {} ta.remove(); };
+  try { const p = navigator.clipboard?.writeText(text); if (p) p.catch(fallback); else fallback(); } catch { fallback(); }
+}
+// 제목을 그 자리에서 고치기 (대화 머리줄·목록 공용)
+function editInPlace(el, s, after) {
+  if (el.isContentEditable) return;
+  el.contentEditable = 'true'; el.classList.add('editing'); el.focus();
+  const r = document.createRange(); r.selectNodeContents(el); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  let done = false;
+  const finish = save => {
+    if (done) return; done = true;
+    el.contentEditable = 'false'; el.classList.remove('editing');
+    const v = el.textContent.replace(/\s+/g, ' ').trim();
+    if (save && v) { s.title = v; saveSessions(); }
+    el.textContent = s.title || '(제목 없음)'; el.scrollLeft = 0; after?.();
+  };
+  el.onkeydown = e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); el.blur(); }
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); el.blur(); }
+  };
+  el.addEventListener('blur', () => finish(true), { once: true });
+}
 const saveSessions = () => { try { localStorage.setItem(SESS, JSON.stringify(sessions.slice(0, 50))); } catch {} };
-const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg>';
-const ICON_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 const saveHist = () => {
   const s = sessions.find(x => x.id === current);
   if (s) { s.messages = history.slice(-60); s.updatedAt = Date.now(); }
@@ -52,6 +121,7 @@ const swipe = (() => {
   document.addEventListener('pointerdown', e => { if (openRow && !openRow.contains(e.target)) close(openRow); }, true);
   const clampX = x => x > 0 ? rubber(x) : x < -DEL_W ? -DEL_W + rubber(x + DEL_W) : x;
   return {
+    isOpen: wrap => openRow === wrap,
     consumeClick(wrap) {
       if (suppress === wrap) { suppress = null; return true; }
       if (openRow === wrap) { close(wrap); return true; } // 열린 줄을 누르면 닫기만
@@ -112,14 +182,19 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
   const bubble = (role, text) => {
     const b = document.createElement('div');
     b.className = 'msg ' + role;
-    const t = document.createElement('div'); t.className = 'msg-text'; t.textContent = text;
+    const t = document.createElement('div'); t.className = 'msg-text';
+    t.set = v => { t.raw = v; if (role === 'assistant') t.innerHTML = md(v); else t.textContent = v; };
+    t.set(text);
     b.append(t);
-    if (role === 'assistant') {
-      const bar = document.createElement('div'); bar.className = 'msg-tools';
-      const cp = document.createElement('button'); cp.className = 'icon msg-copy'; cp.title = '복사'; cp.setAttribute('aria-label', '복사'); cp.innerHTML = ICON_COPY;
-      cp.onclick = () => navigator.clipboard?.writeText(t.textContent).then(() => { cp.innerHTML = ICON_CHECK; cp.title = '복사됨'; setTimeout(() => { cp.innerHTML = ICON_COPY; cp.title = '복사'; }, 1200); }).catch(() => {});
-      bar.append(cp); b.append(bar);
-    }
+    // 말풍선을 길게 누르면 복사 (마크다운 기호는 빼고 보이는 글자 그대로)
+    longPress(b, {
+      onArm: () => b.classList.add('armed'),
+      onFire: () => {
+        b.classList.remove('armed');
+        copyText(role === 'assistant' ? t.innerText.replace(/\n{3,}/g, '\n\n').trim() : t.raw);
+        b.classList.add('copied'); setTimeout(() => b.classList.remove('copied'), 1100);
+      },
+    });
     box.append(b);
     box.scrollTop = box.scrollHeight;
     return t;
@@ -129,6 +204,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
   function render() {
     box.replaceChildren();
     back.hidden = !current;
+    document.getElementById('chat').classList.toggle('in-session', !!current); // 대화 안: 'AI' 대신 ‹ 제목
     titleEl.textContent = current ? (sessions.find(s => s.id === current)?.title || '') : '';
     if (!current) {
       // 세션 목록
@@ -151,6 +227,10 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
           setTimeout(() => { sessions = sessions.filter(x => x.id !== s.id); saveSessions(); render(); }, 220);
         };
         wrap.append(del, b); swipe.attach(wrap, b);
+        // 목록에서 제목을 길게 누르면 그 자리에서 이름 바꾸기 (한 번 누르면 대화 열기)
+        longPress(b, { onArm: () => {}, onFire: () => { if (!swipe.isOpen(wrap)) editInPlace(t, s); } });
+        t.addEventListener('click', e => { if (t.isContentEditable) e.stopPropagation(); });
+        b.addEventListener('keydown', e => { if (t.isContentEditable && e.key === ' ') e.stopPropagation(); });
         box.append(wrap);
       }
       return;
@@ -216,7 +296,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
           if (!line.startsWith('data:')) continue;
           try {
             const ev = JSON.parse(line.slice(5));
-            if (ev.type === 'content_block_delta' && ev.delta?.text) { text += ev.delta.text; out.textContent = text; box.scrollTop = box.scrollHeight; }
+            if (ev.type === 'content_block_delta' && ev.delta?.text) { text += ev.delta.text; out.set(text); box.scrollTop = box.scrollHeight; }
             if (ev.type === 'error') throw new Error(ev.error?.message || '오류');
           } catch (e) { if (e.message && !(e instanceof SyntaxError)) throw e; }
         }
@@ -224,10 +304,10 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
       history.push({ role: 'assistant', content: text || '(빈 답변)' });
     } catch (e) {
       if (e.name === 'AbortError') history.push({ role: 'assistant', content: text + ' (중지함)' });
-      else { out.textContent = (text ? text + '\n\n' : '') + '⚠︎ ' + e.message; history.pop(); input.value = q; }
+      else { out.set((text ? text + '\n\n' : '') + '⚠︎ ' + e.message); history.pop(); input.value = q; }
     } finally {
       out.parentElement.classList.remove('pending');
-      if (history[history.length - 1]?.role === 'assistant') out.textContent = history[history.length - 1].content;
+      if (history[history.length - 1]?.role === 'assistant') out.set(history[history.length - 1].content);
       saveHist(); busy = null; send.classList.remove('busy'); send.title = '보내기';
     }
   }
@@ -238,26 +318,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     if (isRepeatChar(e)) { e.preventDefault(); input.setRangeText(e.key, input.selectionStart, input.selectionEnd, 'end'); autosize(); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); ask(); }
   });
-  titleEl.onclick = () => {
-    const s = sessions.find(x => x.id === current); if (!s || titleEl.isContentEditable) return;
-    titleEl.contentEditable = 'true'; titleEl.classList.add('editing'); titleEl.focus();
-    const r = document.createRange(); r.selectNodeContents(titleEl); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
-    let done = false;
-    const finish = save => {
-      if (done) return; done = true;
-      titleEl.contentEditable = 'false'; titleEl.classList.remove('editing');
-      const v = titleEl.textContent.replace(/\s+/g, ' ').trim();
-      if (save && v) { s.title = v; saveSessions(); }
-      titleEl.textContent = s.title; titleEl.scrollLeft = 0;
-    };
-    titleEl.onkeydown = e => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (isRepeatChar(e)) { e.preventDefault(); document.execCommand('insertText', false, e.key); return; }
-      if (e.key === 'Enter') { e.preventDefault(); finish(true); titleEl.blur(); }
-      if (e.key === 'Escape') { e.preventDefault(); finish(false); titleEl.blur(); }
-    };
-    titleEl.addEventListener('blur', () => finish(true), { once: true });
-  };
+  titleEl.onclick = () => { const s = sessions.find(x => x.id === current); if (s) editInPlace(titleEl, s); };
   send.onclick = () => (busy ? busy.abort() : ask());
   back.onclick = () => { if (busy) busy.abort(); current = null; history = []; render(); };
   // 접기: 접으면 'AI'와 접기 버튼만 보임
