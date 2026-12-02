@@ -579,6 +579,7 @@ function openEditor() {
 function refreshTitle() {
   const n = store.get(ui.selected);
   $('#title').value = n && !n.deleted ? n.title : '';
+  $('#doc-head').hidden = !n || n.deleted;
   $('#title').disabled = !n || n.deleted;
 }
 $('#title').addEventListener('change', async () => {
@@ -597,7 +598,7 @@ function updateCounts() {
     const seg = ui.focused || (ui.segs.length === 1 ? ui.segs[0] : null);
     if (seg && seg.loaded) {
       const c = countChars(seg.get());
-      $('#count-doc').textContent = `이 문서 ${fmt(c.withSpaces)}자 (공백 제외 ${fmt(c.noSpaces)})`;
+      $('#count-doc').textContent = `이 문서 ${fmt(c.withSpaces)}자 (공백 제외 ${fmt(c.noSpaces)}자)`;
     } else $('#count-doc').textContent = '';
     const n = store.get(ui.selected);
     $('#count-total').textContent = n && n.type === 'folder' ? `폴더 전체 ${fmt(store.folderChars(n.id))}자` : '';
@@ -632,7 +633,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.40';
+const APP_VERSION = '1.0.41';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
