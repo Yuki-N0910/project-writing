@@ -374,6 +374,45 @@ const cmPhrases = EditorState.phrases.of({
   'by word': '단어 단위', 'regexp': '정규식', 'replace': '바꾸기', 'replace all': '모두 바꾸기', 'close': '닫기',
   'current match': '현재', 'on line': '줄', 'Go to line': '줄로 이동', 'go': '이동',
 });
+// 아이패드 트랙패드(마우스) 클릭을 앱이 직접 처리: 커서 놓기·끌어서 선택·두 번(단어)·세 번(줄) 클릭.
+// 아이패드에 클릭을 넘기지 않으므로 Paste/Select/Select All/Writing Tools 메뉴가 뜨지 않음. 손가락 터치는 그대로.
+let lastPointerMouse = false;
+function attachMouseControl(view) {
+  const dom = view.contentDOM;
+  let dragAnchor = null, last = { t: 0, x: 0, y: 0, n: 0 };
+  const posAt = e => view.posAtCoords({ x: e.clientX, y: e.clientY }, false);
+  // 포인터 이벤트는 브라우저마다 클릭 횟수(detail)를 안 주기도 해서 직접 셈
+  const clickCount = e => {
+    const near = Math.abs(e.clientX - last.x) < 5 && Math.abs(e.clientY - last.y) < 5 && e.timeStamp - last.t < 450;
+    last = { t: e.timeStamp, x: e.clientX, y: e.clientY, n: near ? last.n + 1 : 1 };
+    return last.n;
+  };
+  dom.addEventListener('pointerdown', e => {
+    lastPointerMouse = e.pointerType === 'mouse';
+    if (!lastPointerMouse || dom.getAttribute('contenteditable') !== 'true') return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.button !== 0) return; // 보조 클릭(두 손가락 클릭)은 아무 일도 안 함
+    const pos = posAt(e); if (pos == null) return;
+    view.focus();
+    const n = clickCount(e);
+    if (n === 2) { const w = view.state.wordAt(pos); if (w) view.dispatch({ selection: { anchor: w.from, head: w.to } }); dragAnchor = null; return; }
+    if (n >= 3) { const l = view.state.doc.lineAt(pos); view.dispatch({ selection: { anchor: l.from, head: l.to } }); dragAnchor = null; return; }
+    const anchor = e.shiftKey ? view.state.selection.main.anchor : pos;
+    view.dispatch({ selection: { anchor, head: pos } });
+    dragAnchor = anchor;
+    try { dom.setPointerCapture(e.pointerId); } catch {}
+  }, true);
+  dom.addEventListener('pointermove', e => {
+    if (dragAnchor == null || e.pointerType !== 'mouse') return;
+    const pos = posAt(e); if (pos != null) view.dispatch({ selection: { anchor: dragAnchor, head: pos }, scrollIntoView: true });
+  }, true);
+  const up = () => { dragAnchor = null; };
+  dom.addEventListener('pointerup', up, true); dom.addEventListener('pointercancel', up, true);
+  for (const t of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']) {
+    dom.addEventListener(t, e => { if (lastPointerMouse || t === 'contextmenu') { e.preventDefault(); e.stopPropagation(); } }, true);
+  }
+}
+
 function makeCmSeg(node) {
   const host = el('div', { class: 'cm-host loading' });
   const seg = { id: node.id, el: host, timer: null, loaded: false, pending: false, single: true, view: null };
@@ -394,6 +433,7 @@ function makeCmSeg(node) {
     EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' }),
   ] });
   seg.view = new EditorView({ state: make(''), parent: host });
+  attachMouseControl(seg.view);
   seg.view.contentDOM.setAttribute('contenteditable', 'false');
   seg.get = () => seg.view.state.doc.toString();
   seg.set = v => { seg.settingValue = true; seg.view.setState(make(v)); seg.settingValue = false; };
@@ -560,7 +600,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.32';
+const APP_VERSION = '1.0.33';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {

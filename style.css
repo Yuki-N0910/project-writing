@@ -223,3 +223,6 @@ html, .cm-content, #editor textarea, #chat-input { -webkit-touch-callout: none; 
 /* 기준선: 사이드바 맨 위 프로젝트 이름 줄. 이 줄보다 위에는 어떤 UI도 두지 않는다 → 같은 줄 높이에 맞춤 */
 #deploy { position: fixed; z-index: 36; top: calc(var(--safe-top) + 32px); height: var(--tap); line-height: var(--tap); right: 16px; font-size: 12px; color: var(--accent);
   font-variant-numeric: tabular-nums; pointer-events: none; }
+
+/* 하단 빈 띠 대책: 화면 아래 바깥까지 본문색 판을 깔아 둠 (페이지가 그 영역을 그릴 수 있는 경우 덮어짐) */
+body::after { content: ""; position: fixed; left: 0; right: 0; bottom: -240px; height: 240px; background: var(--bg); pointer-events: none; z-index: 0; }
