@@ -61,7 +61,7 @@ body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right
 .row .caret.open svg { transform: rotate(90deg); }
 .row .ico { width: 18px; height: 18px; display: grid; place-items: center; flex: none; color: var(--muted); }
 .row .ico svg { width: 17px; height: 17px; }
-.row.selected .ico { color: var(--accent); }
+
 .row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
 .row .cnt { color: var(--muted); font-size: 11px; flex: none; }
 .row .more { opacity: 0; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; color: var(--muted); }
@@ -184,3 +184,11 @@ body.resizing.rz-col { cursor: col-resize !important; } body.resizing.rz-row { c
 @media (max-width: 759px) { .resizer.v { display: none; } }
 /* 편집기 위 길게 누르기/두 손가락 탭 메뉴 억제 */
 .cm-content, #editor textarea { -webkit-touch-callout: none; }
+
+/* 휴지통 폴더 */
+.row.trashed .name { color: var(--muted); }
+.row.empty-row { color: var(--muted); font-size: 13px; padding-left: 50px !important; cursor: default; }
+.row.empty-row:active { transform: none; }
+/* 설정 제목 줄: 오른쪽에 버전 */
+.modal-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.modal-head .ver { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }

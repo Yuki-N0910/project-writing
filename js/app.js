@@ -26,6 +26,7 @@ const SVG = {
   chev: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>',
   folder: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 5.2c0-.9.7-1.7 1.7-1.7h3.2l1.6 1.8h5.8c.9 0 1.7.7 1.7 1.7v6.3c0 .9-.8 1.7-1.7 1.7H3.7c-1 0-1.7-.8-1.7-1.7z"/></svg>',
   doc: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4.5 2.5h5.7l3.3 3.3v8c0 .9-.7 1.7-1.7 1.7H4.5c-.9 0-1.7-.8-1.7-1.7V4.2c0-.9.8-1.7 1.7-1.7z"/><path d="M10 2.6v3.4h3.4M6 9.5h6M6 12h4"/></svg>',
+  trash: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12M7.2 5V3.6c0-.6.5-1.1 1.1-1.1h1.4c.6 0 1.1.5 1.1 1.1V5M4.6 5l.7 9.3c.1.9.8 1.7 1.7 1.7h4c.9 0 1.6-.8 1.7-1.7L13.4 5M7.5 8v5M10.5 8v5"/></svg>',
   more: '<svg viewBox="0 0 18 18" fill="currentColor"><circle cx="4" cy="9" r="1.4"/><circle cx="9" cy="9" r="1.4"/><circle cx="14" cy="9" r="1.4"/></svg>',
 };
 const svgEl = (html, cls) => { const s = document.createElement('span'); s.className = cls; s.innerHTML = html; return s; };
@@ -67,13 +68,34 @@ function renderTree() {
     }
   };
   walk(null, 0);
+  // 휴지통: 목록 맨 아래의 특별한 폴더
+  const trashed = store.trash();
+  const tOpen = ui.expanded.has(TRASH);
+  frag.append(el('div', { class: 'row trash-row', role: 'treeitem', 'data-id': TRASH },
+    svgEl(SVG.chev, 'caret' + (tOpen ? ' open' : '')), svgEl(SVG.trash, 'ico'),
+    el('span', { class: 'name', text: '휴지통' }), el('span', { class: 'cnt', text: trashed.length ? String(trashed.length) : '' })));
+  if (tOpen) {
+    if (!trashed.length) frag.append(el('div', { class: 'row empty-row', text: '비어 있음' }));
+    for (const n of trashed) {
+      const row = el('div', { class: 'row trashed', role: 'treeitem', 'data-id': n.id, 'data-trash': '1' },
+        el('span', { class: 'caret' }), svgEl(n.type === 'folder' ? SVG.folder : SVG.doc, 'ico'),
+        el('span', { class: 'name', text: n.title }),
+        (() => { const b = el('button', { class: 'more', 'data-more': '1', title: '메뉴', 'aria-label': `${n.title} 메뉴` }); b.innerHTML = SVG.more; return b; })());
+      row.style.paddingLeft = '20px';
+      frag.append(row);
+    }
+  }
   tree.replaceChildren(frag);
   tree.scrollTop = scroll;
 }
 
+const TRASH = '__trash__';
 $('#tree').addEventListener('click', e => {
-  const row = e.target.closest('.row'); if (!row) return;
-  const id = row.dataset.id; const n = store.get(id);
+  const row = e.target.closest('.row'); if (!row || !row.dataset.id) return;
+  const id = row.dataset.id;
+  if (id === TRASH) { toggle(TRASH); return; }
+  if (row.dataset.trash) { openTrashMenu(id, row.querySelector('.more') || row); return; }
+  const n = store.get(id);
   if (e.target.closest('[data-more]')) { openRowMenu(id, e.target.closest('[data-more]')); return; }
   if (e.target.closest('.caret') && n.type === 'folder') { toggle(id); return; }
   if (n.type === 'folder' && id === ui.selected) toggle(id);
@@ -95,6 +117,8 @@ $('#tree').addEventListener('dragover', e => {
   const row = e.target.closest('.row'); if (!row || !dragId) return;
   e.preventDefault();
   document.querySelectorAll('.drop-into').forEach(r => r.classList.remove('drop-into'));
+  if (row.dataset.trash || row.classList.contains('empty-row')) return;
+  if (row.dataset.id === TRASH) { row.dataset.pos = 'into'; row.classList.add('drop-into'); return; }
   const n = store.get(row.dataset.id);
   const r = row.getBoundingClientRect(); const y = (e.clientY - r.top) / r.height;
   row.dataset.pos = n.type === 'folder' && y > .25 && y < .75 ? 'into' : y < .5 ? 'before' : 'after';
@@ -105,7 +129,14 @@ $('#tree').addEventListener('dragleave', e => { const row = e.target.closest('.r
 $('#tree').addEventListener('drop', async e => {
   const row = e.target.closest('.row'); if (!row || !dragId) return;
   e.preventDefault();
+  if (row.dataset.id === TRASH) {
+    row.classList.remove('drop-into');
+    await flushAll(); await store.remove(dragId);
+    if (ui.selected === dragId || isUnder(ui.selected, dragId)) select(null);
+    sync.soon(); dragId = null; renderTreeSoon(); return;
+  }
   const target = store.get(row.dataset.id); const pos = row.dataset.pos;
+  if (!target) { dragId = null; return; }
   if (target.id !== dragId) {
     if (pos === 'into') { await store.move(dragId, target.id); toggle(target.id, true); }
     else {
@@ -148,6 +179,8 @@ function modal(build) {
     const done = v => { d.close(); resolve(v); };
     f.replaceChildren(...build(done));
     d.onclose = () => resolve(undefined);
+    // 창 바깥(어두운 배경)을 누르면 닫힘. 닫기·취소 버튼은 두지 않음
+    d.onclick = e => { if (e.target === d) d.close(); };
     d.showModal();
     const inp = f.querySelector('input[type=text]'); if (inp) { inp.focus(); inp.select(); }
   });
@@ -156,13 +189,11 @@ function ask(title, value = '', okLabel = '확인') {
   return modal(done => {
     const inp = el('input', { type: 'text', value });
     return [el('h3', { text: title }), inp, el('div', { class: 'btns' },
-      el('button', { type: 'button', text: '취소', onclick: () => done(null) }),
       el('button', { class: 'primary', type: 'submit', text: okLabel, onclick: e => { e.preventDefault(); done(inp.value); } }))];
   });
 }
 function confirmBox(title, text, okLabel = '확인') {
   return modal(done => [el('h3', { text: title }), el('p', { text }), el('div', { class: 'btns' },
-    el('button', { type: 'button', text: '취소', onclick: () => done(false) }),
     el('button', { class: 'primary', type: 'submit', text: okLabel, onclick: e => { e.preventDefault(); done(true); } }))]);
 }
 
@@ -204,7 +235,6 @@ async function moveDialog(id) {
       el('button', { type: 'button', text: '맨 위 (최상위)', onclick: () => done({ to: null }) }),
       folders.map(([f, d]) => el('button', { type: 'button', onclick: () => done({ to: f.id }) },
         el('span', { text: '  '.repeat(d) + f.title })))),
-    el('div', { class: 'btns' }, el('button', { type: 'button', text: '취소', onclick: () => done(null) })),
   ]);
   if (!target) return;
   await store.move(id, target.to);
@@ -231,18 +261,11 @@ function insertionPoint() {
 $('#btn-new-doc').onclick = () => { const [p, a] = insertionPoint(); newNode('doc', p, a); };
 $('#btn-new-folder').onclick = () => { const [p, a] = insertionPoint(); newNode('folder', p, a); };
 
-$('#btn-trash').onclick = async () => {
-  const items = store.trash();
-  await modal(done => [
-    el('h3', { text: '휴지통' }),
-    el('p', { text: '30일 동안 보관됩니다. 드라이브에서는 드라이브 휴지통으로 이동합니다.' }),
-    items.length ? el('div', { class: 'list' }, items.map(n => el('button', { type: 'button', onclick: async () => {
-      await store.restore(n.id); sync.soon(); done(true);
-    } }, el('span', { text: n.title }), el('span', { class: 'sub', text: '복원' }))))
-      : el('p', { text: '비어 있어요.' }),
-    el('div', { class: 'btns' }, el('button', { type: 'button', text: '닫기', onclick: () => done(null) })),
+function openTrashMenu(id, anchor) {
+  openMenu(anchor, [
+    { label: '복원', run: async () => { await store.restore(id); sync.soon(); renderTreeSoon(); } },
   ]);
-};
+}
 
 /* ───────────── 편집기 ───────────── */
 const io = new IntersectionObserver(entries => {
@@ -469,7 +492,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = 15;
+const APP_VERSION = '1.0.16';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -499,7 +522,8 @@ async function openSettings() {
   const persisted = navigator.storage?.persisted ? await navigator.storage.persisted() : false;
   const cid = el('input', { type: 'text', value: localStorage.getItem('writer.clientId') || '', placeholder: '…apps.googleusercontent.com' });
   const size = el('input', { type: 'range', min: '14', max: '28', value: localStorage.getItem('writer.fontSize') || '18' });
-  size.oninput = () => applyPrefs({ fontSize: size.value });
+  const sizeLabel = el('span', { text: `글자 크기 (${size.value}px)` });
+  size.oninput = () => { applyPrefs({ fontSize: size.value }); sizeLabel.textContent = `글자 크기 (${size.value}px)`; };
   const lh = el('select', {}, ['1.6', '1.85', '2.1', '2.4'].map(v => { const o = el('option', { value: v, text: v }); if (v === (localStorage.getItem('writer.lineHeight') || '1.85')) o.selected = true; return o; }));
   lh.onchange = () => applyPrefs({ lineHeight: lh.value });
   const apiKey = el('input', { type: 'text', value: chatPrefs.key(), placeholder: 'sk-ant-…', autocomplete: 'off' });
@@ -507,7 +531,7 @@ async function openSettings() {
   const model = el('select', {}, MODELS.map(([v, label]) => { const o = el('option', { value: v, text: label }); if (v === chatPrefs.model()) o.selected = true; return o; }));
   model.onchange = () => chatPrefs.setModel(model.value);
   await modal(done => [
-    el('h3', { text: '설정' }),
+    el('div', { class: 'modal-head' }, el('h3', { text: '설정' }), el('span', { class: 'ver', text: `ver ${APP_VERSION}` })),
     el('div', { class: 'section' },
       el('label', {}, '구글 드라이브 OAuth 클라이언트 ID', cid),
       el('p', { text: `구글 콘솔에 넣을 주소: ${redirectUri()}` }),
@@ -529,7 +553,7 @@ async function openSettings() {
     ),
     el('div', { class: 'section' },
       el('label', {}, '테마', themeButtons()),
-      el('label', {}, '글자 크기', size),
+      el('label', {}, sizeLabel, size),
       el('label', {}, '줄 간격', lh),
     ),
     el('div', { class: 'section' },
@@ -541,7 +565,6 @@ async function openSettings() {
       ),
       el('p', { text: persisted ? '이 기기 저장공간: 보호됨 (브라우저가 임의로 지우지 않음)' : '이 기기 저장공간: 보호 안 됨. 홈 화면에 추가해서 쓰면 더 안전해요.' }),
     ),
-    el('div', { class: 'btns' }, el('p', { text: `앱 버전 ${APP_VERSION}`, style: 'margin-right:auto;align-self:center' }), el('button', { type: 'button', text: '닫기', onclick: () => done() })),
   ]);
 }
 $('#btn-settings').onclick = openSettings;
