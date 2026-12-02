@@ -82,7 +82,7 @@ export const drive = {
     if (r.files?.length) return r.files[0].id;
     const f = await (await this.req(`${API}/files?fields=id`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: '글쓰기 (Writer)', mimeType: FOLDER, appProperties: { writerRole: 'root' } }),
+      body: JSON.stringify({ name: localStorage.getItem('writer.projectName') || '원고', mimeType: FOLDER, appProperties: { writerRole: 'root' } }),
     })).json();
     return f.id;
   },

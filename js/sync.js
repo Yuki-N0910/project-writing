@@ -169,6 +169,15 @@ export const sync = {
         setStatus('syncing');
         let rootId = await db.getMeta('driveRoot');
         if (!rootId) { rootId = await drive.ensureRoot(); await db.setMeta('driveRoot', rootId); }
+        // 사이드바 맨 위 이름 = 드라이브 최상위 폴더 이름
+        const local = localStorage.getItem('writer.projectName');
+        if (localStorage.getItem('writer.projectNamePending') && local) {
+          await drive.update(rootId, { name: local });
+          localStorage.removeItem('writer.projectNamePending');
+        } else {
+          const meta = await drive.getMeta(rootId);
+          if (meta.name && meta.name !== local) { localStorage.setItem('writer.projectName', meta.name); store.notify('project'); }
+        }
         await pull(rootId);
         await push(rootId);
         setStatus('synced', new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }));

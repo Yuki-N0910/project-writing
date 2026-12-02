@@ -2,7 +2,7 @@ import { store, countChars } from './store.js';
 import { sync } from './sync.js';
 import { drive, redirectUri } from './drive.js';
 import { initChat, chatPrefs, MODELS } from './chat.js';
-import { EditorView, EditorState, keymap, drawSelection, history, historyKeymap, defaultKeymap } from './vendor-cm.js';
+import { EditorView, EditorState, keymap, drawSelection, history, historyKeymap, defaultKeymap, search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches } from './vendor-cm.js';
 
 // 이 앱의 구글 OAuth 클라이언트 ID (공개돼도 되는 값). 기기마다 붙여넣지 않아도 되게 기본값으로 넣어둠.
 const DEFAULT_CLIENT_ID = '798038494695-7kgng1r128t78jqqk5017iji1tikh0af.apps.googleusercontent.com';
@@ -102,8 +102,37 @@ $('#tree').addEventListener('click', e => {
   if (e.target.closest('.name') && id === ui.selected) { startRename(row, id); return; }
   if (e.target.closest('.caret') && n.type === 'folder') { toggle(id); return; }
   if (n.type === 'folder' && id === ui.selected) toggle(id);
-  select(id);
+  select(id, { focusEditor: false });
+  $('#tree').focus({ preventScroll: true });
   if (narrow() && n.type === 'doc') document.body.classList.remove('side-open');
+});
+
+// 사이드바 맨 위 프로젝트 이름: 눌러서 바로 바꾸기
+const projectName = $('#project-name');
+projectName.textContent = localStorage.getItem('writer.projectName') || '원고';
+projectName.addEventListener('click', () => {
+  if (projectName.isContentEditable) return;
+  const before = projectName.textContent;
+  projectName.contentEditable = 'true'; projectName.focus();
+  const r = document.createRange(); r.selectNodeContents(projectName);
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  let done = false;
+  const finish = save => {
+    if (done) return; done = true;
+    projectName.contentEditable = 'false';
+    const v = projectName.textContent.trim();
+    if (save && v && v !== before) { localStorage.setItem('writer.projectName', v); localStorage.setItem('writer.projectNamePending', '1'); projectName.textContent = v; sync.soon(500); }
+    else if (save && v) projectName.textContent = v;
+    else projectName.textContent = before;
+    projectName.scrollLeft = 0;
+  };
+  const key = e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') { e.preventDefault(); projectName.removeEventListener('keydown', key); finish(true); projectName.blur(); }
+    if (e.key === 'Escape') { e.preventDefault(); projectName.removeEventListener('keydown', key); finish(false); projectName.blur(); }
+  };
+  projectName.addEventListener('keydown', key);
+  projectName.addEventListener('blur', () => { projectName.removeEventListener('keydown', key); finish(true); }, { once: true });
 });
 
 function startRename(row, id) {
@@ -209,12 +238,12 @@ function modal(build) {
     // 창 바깥(어두운 배경)을 누르면 닫힘. 닫기·취소 버튼은 두지 않음
     d.onclick = e => { if (e.target === d) d.close(); };
     d.showModal();
-    const inp = f.querySelector('input[type=text]'); if (inp) { inp.focus(); inp.select(); }
+    const inp = f.querySelector('[data-autofocus]'); if (inp) { inp.focus(); inp.select(); }
   });
 }
 function ask(title, value = '', okLabel = '확인') {
   return modal(done => {
-    const inp = el('input', { type: 'text', value });
+    const inp = el('input', { type: 'text', value, 'data-autofocus': '1' });
     return [el('h3', { text: title }), inp, el('div', { class: 'btns' },
       el('button', { class: 'primary', type: 'submit', text: okLabel, onclick: e => { e.preventDefault(); done(inp.value); } }))];
   });
@@ -337,6 +366,12 @@ const cmTheme = EditorView.theme({
   '.cm-cursor': { borderLeftColor: 'var(--accent)', borderLeftWidth: '2px' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: 'color-mix(in srgb, var(--accent) 30%, transparent) !important' },
 });
+// 찾기/바꾸기 창 한국어
+const cmPhrases = EditorState.phrases.of({
+  'Find': '찾기', 'Replace': '바꾸기', 'next': '다음', 'previous': '이전', 'all': '모두 선택', 'match case': '대소문자 구분',
+  'by word': '단어 단위', 'regexp': '정규식', 'replace': '바꾸기', 'replace all': '모두 바꾸기', 'close': '닫기',
+  'current match': '현재', 'on line': '줄', 'Go to line': '줄로 이동', 'go': '이동',
+});
 function makeCmSeg(node) {
   const host = el('div', { class: 'cm-host loading' });
   const seg = { id: node.id, el: host, timer: null, loaded: false, pending: false, single: true, view: null };
@@ -353,7 +388,7 @@ function makeCmSeg(node) {
     },
   });
   const make = doc => EditorState.create({ doc, extensions: [repeatKeys,
-    history(), drawSelection(), keymap.of([...defaultKeymap, ...historyKeymap]), EditorView.lineWrapping, cmTheme, listener,
+    history(), drawSelection(), search({ top: true }), highlightSelectionMatches(), keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap]), EditorView.lineWrapping, cmTheme, listener, cmPhrases,
     EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' }),
   ] });
   seg.view = new EditorView({ state: make(''), parent: host });
@@ -420,7 +455,8 @@ async function flush(seg) {
 }
 async function flushAll() { await Promise.all(ui.segs.map(flush)); }
 
-function select(id) {
+function select(id, { focusEditor = true } = {}) {
+  ui.focusEditor = focusEditor;
   flushAll();
   ui.selected = id;
   id ? localStorage.setItem('writer.selected', id) : localStorage.removeItem('writer.selected');
@@ -443,7 +479,7 @@ function openEditor() {
     const seg = makeCmSeg(n);
     ui.segs = [seg];
     ed.replaceChildren(seg.el);
-    loadSeg(seg).then(() => { if (!narrow()) seg.focus(); });
+    loadSeg(seg).then(() => { if (!narrow() && ui.focusEditor !== false) seg.focus(); });
   } else {
     // 이어보기: 폴더 안 문서를 순서대로 이어 붙여 보여주고, 각 부분은 자기 파일에 저장
     ed.className = 'multi';
@@ -497,6 +533,7 @@ function updateCounts() {
 // 다른 기기에서 바뀐 문서가 지금 열려 있으면
 store.on(async (kind, id) => {
   if (kind === 'tree') { renderTreeSoon(); return; }
+  if (kind === 'project') { if (!projectName.isContentEditable) projectName.textContent = localStorage.getItem('writer.projectName') || '원고'; return; }
   if (kind !== 'remote') return;
   const seg = ui.segs.find(s => s.id === id);
   if (!seg) return;
@@ -519,7 +556,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.19';
+const APP_VERSION = '1.0.22';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -562,7 +599,7 @@ async function openSettings() {
     el('div', { class: 'section' },
       el('label', {}, '구글 드라이브 OAuth 클라이언트 ID', cid),
       el('p', { text: `구글 콘솔에 넣을 주소: ${redirectUri()}` }),
-      el('p', { text: drive.hasValidToken() ? '드라이브에 연결되어 있어요. 원고는 드라이브의 "글쓰기 (Writer)" 폴더에 .txt 파일로 저장됩니다.' : '연결하면 원고가 드라이브의 "글쓰기 (Writer)" 폴더에 .txt 파일로 저장돼요. 이 앱이 만든 파일만 접근합니다.' }),
+      el('p', { text: drive.hasValidToken() ? '드라이브에 연결되어 있어요. 원고는 드라이브에서 사이드바 맨 위 이름과 같은 폴더에 .txt 파일로 저장돼요.' : '연결하면 원고가 드라이브에서 사이드바 맨 위 이름과 같은 폴더에 .txt 파일로 저장돼요. 이 앱이 만든 파일만 접근해요.' }),
       el('div', { class: 'btns' },
         drive.hasValidToken() ? el('button', { type: 'button', text: '연결 해제', onclick: () => { drive.disconnect(); localStorage.removeItem('writer.user'); renderAccount(); sync.run(); done(); } }) : null,
         el('button', { type: 'button', class: 'primary', text: drive.hasValidToken() ? '저장 후 지금 동기화' : '저장 후 연결', onclick: async () => {
@@ -588,6 +625,15 @@ async function openSettings() {
       el('label', {}, '줄 간격', lh),
     ),
     el('div', { class: 'section' },
+      el('label', {}, '단축키'),
+      el('div', { class: 'keys' }, ...[
+        ['⌘N', '새 문서 (폴더를 고른 상태면 그 안에)'], ['⇧⌘N', '새 폴더'], ['⌘S', '저장·동기화'], ['⌘F', '찾기·바꾸기 (⌘G 다음, ⇧⌘G 이전)'],
+        ['⌘[ / ⌘]', '이전 / 다음 문서'], ['⌘\\ 또는 ⌥⌘S', '사이드바 보이기·숨기기'], ['⌘+ / ⌘- / ⌘0', '글자 크게 / 작게 / 기본'], ['⌘J', 'Claude에게 질문'], ['⌘,', '설정'],
+        ['목록에서 ↑↓ ←→', '이동 · 폴더 열고 닫기'], ['목록에서 ↩', '이름 바꾸기'], ['목록에서 ⌘⌫', '휴지통으로'], ['목록에서 Tab', '편집기로'],
+        ['⌘C ⌘X ⌘V ⌘A ⌘Z ⇧⌘Z', '복사 · 잘라내기 · 붙여넣기 · 전체 선택 · 실행 취소 · 다시 실행'], ['⌥←→ / ⌘←→ / ⌘↑↓', '단어 / 줄 끝 / 문서 끝으로 (⇧ 누르면 선택)'], ['⌘⌫ / ⌥⌫', '줄 앞까지 / 단어 지우기'],
+      ].map(([k, d]) => el('div', { class: 'key-row' }, el('kbd', { text: k }), el('span', { text: d })))),
+    ),
+    el('div', { class: 'section' },
       el('p', { text: '백업: 앱이나 드라이브에 문제가 생겨도 원고를 살릴 수 있게 가끔 내려받아 두세요.' }),
       el('div', { class: 'btns' },
         el('button', { type: 'button', text: '전체 텍스트(.txt)', onclick: async () => download(`원고 전체 ${today()}.txt`, await store.exportPlainText(null), 'text/plain') }),
@@ -609,7 +655,7 @@ function renderAccount() {
   const av = $('#acc-avatar');
   if (u && localStorage.getItem('writer.clientId') && drive.isConnected()) {
     $('#acc-name').textContent = u.displayName || u.emailAddress || '구글 계정';
-    $('#acc-mail').textContent = '· 드라이브';
+    $('#acc-mail').textContent = '';
     av.textContent = u.photoLink ? '' : (u.displayName || '?').slice(0, 1);
     av.style.backgroundImage = u.photoLink ? `url("${u.photoLink.replace(/"/g, '')}")` : '';
   } else {
@@ -814,9 +860,61 @@ document.addEventListener('visibilitychange', () => {
   else navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
 });
 addEventListener('pagehide', () => flushAll());
+/* ───────────── 맥 단축키 ─────────────
+   글자 편집(⌘C ⌘X ⌘V ⌘A ⌘Z ⇧⌘Z, ⌥/⌘+화살표, ⌘⌫, ⌥⌫, ⌃A ⌃E ⌃K)은 편집기가 맥 방식 그대로 처리.
+   여기서는 앱 단축키를 처리. 한글 입력 상태에서도 되도록 e.key 대신 e.code(실제 키 위치)로 판단. */
+const visibleRows = () => [...document.querySelectorAll('#tree .row[data-id]')].filter(r => r.dataset.id !== TRASH && !r.dataset.trash);
+function moveSelection(dir) {
+  const rows = visibleRows(); if (!rows.length) return;
+  const i = rows.findIndex(r => r.dataset.id === ui.selected);
+  const next = rows[Math.max(0, Math.min(rows.length - 1, i < 0 ? 0 : i + dir))];
+  select(next.dataset.id, { focusEditor: false }); next.scrollIntoView({ block: 'nearest' });
+}
+function stepDocument(dir) {
+  const docs = store.descendantsDocs(null);
+  const i = docs.findIndex(d => d.id === ui.selected);
+  const n = docs[i < 0 ? 0 : i + dir]; if (n) { let p = n.parentId; while (p) { ui.expanded.add(p); p = store.get(p)?.parentId; } select(n.id); }
+}
+// 찾기 창도 팝업 규칙: 바깥을 누르면 닫힘 (닫기 버튼은 숨김)
+document.addEventListener('pointerdown', e => {
+  const v = ui.segs[0]?.view;
+  if (v && searchPanelOpen(v.state) && !e.target.closest('.cm-panels')) closeSearchPanel(v);
+}, true);
+function setFontSize(v) { v = Math.max(14, Math.min(28, v)); applyPrefs({ fontSize: String(v) }); }
 addEventListener('keydown', e => {
-  if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); flushAll().then(() => sync.run()); }
-});
+  const mod = e.metaKey || e.ctrlKey;
+  const typing = e.target.closest?.('input, textarea, [contenteditable=true], .cm-editor');
+  const inTree = document.activeElement === $('#tree');
+  if (e.isComposing) return;
+  if (mod && !e.altKey) {
+    switch (e.code) {
+      case 'KeyN': e.preventDefault(); { const [p, a] = insertionPoint(); newNode(e.shiftKey ? 'folder' : 'doc', p, a); } return; // ⌘N 새 문서, ⇧⌘N 새 폴더
+      case 'KeyS': e.preventDefault(); flushAll().then(() => sync.run()); return;          // ⌘S 저장·동기화
+      case 'Comma': e.preventDefault(); openSettings(); return;                              // ⌘, 설정
+      case 'Backslash': e.preventDefault(); $('#btn-side').click(); return;                  // ⌘\ 사이드바
+      case 'BracketLeft': e.preventDefault(); stepDocument(-1); return;                      // ⌘[ 이전 문서
+      case 'BracketRight': e.preventDefault(); stepDocument(1); return;                      // ⌘] 다음 문서
+      case 'KeyJ': e.preventDefault(); $('#chat-input').focus(); return;                     // ⌘J Claude에게 질문
+      case 'Equal': e.preventDefault(); setFontSize(Number(localStorage.getItem('writer.fontSize') || 18) + 1); return; // ⌘+ 글자 크게
+      case 'Minus': e.preventDefault(); setFontSize(Number(localStorage.getItem('writer.fontSize') || 18) - 1); return; // ⌘- 글자 작게
+      case 'Digit0': e.preventDefault(); setFontSize(18); return;                            // ⌘0 기본 크기
+      case 'KeyF': if (!typing) { const seg = ui.segs[0]; if (seg?.view) { e.preventDefault(); seg.view.focus(); openSearchPanel(seg.view); } } return; // ⌘F 찾기
+      case 'Backspace': if (inTree && ui.selected) { e.preventDefault(); const id = ui.selected; flushAll().then(async () => { await store.remove(id); select(null, { focusEditor: false }); $('#tree').focus(); sync.soon(); }); } return; // ⌘⌫ 휴지통으로
+      case 'ArrowUp': if (inTree) { e.preventDefault(); moveSelection(-1e9); } return;
+      case 'ArrowDown': if (inTree) { e.preventDefault(); moveSelection(1e9); } return;
+    }
+  }
+  if (mod && e.altKey && e.code === 'KeyS') { e.preventDefault(); $('#btn-side').click(); return; } // ⌥⌘S 사이드바
+  if (e.key === 'Escape' && !$('#menu').hidden) { closeMenu(); return; }
+  if (inTree && !mod) {
+    if (e.key === 'ArrowUp') { e.preventDefault(); moveSelection(-1); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); moveSelection(1); }
+    else if (e.key === 'ArrowRight') { const n = store.get(ui.selected); if (n?.type === 'folder') { e.preventDefault(); toggle(n.id, true); } }
+    else if (e.key === 'ArrowLeft') { const n = store.get(ui.selected); if (n) { e.preventDefault(); if (n.type === 'folder' && ui.expanded.has(n.id)) toggle(n.id, false); else if (n.parentId) select(n.parentId, { focusEditor: false }); } }
+    else if (e.key === 'Enter') { const row = document.querySelector(`#tree .row[data-id="${CSS.escape(ui.selected || '')}"]`); if (row) { e.preventDefault(); startRename(row, ui.selected); } } // ↩ 이름 바꾸기 (Finder처럼)
+    else if (e.key === 'Tab' || e.key === ' ') { if (ui.segs[0]) { e.preventDefault(); ui.segs[0].focus(); } } // 편집기로 이동
+  }
+}, true);
 
 async function start() {
   const back = drive.handleRedirect();
