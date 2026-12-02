@@ -47,6 +47,9 @@
   <main id="main">
     <!-- 문서 제목: 사이드바 프로젝트 이름 줄과 같은 높이, 본문 위 가운데 -->
     <div id="doc-head"><input id="title" placeholder="제목" autocomplete="off" spellcheck="false" aria-label="문서 제목"></div>
+    <!-- 본문 폭 조절 손잡이: 본문 양옆을 누르면 선이 나오고, 끌어서 폭 조절, 놓으면 사라짐 -->
+    <div class="measure-handle left" id="mh-left" aria-label="본문 폭 조절"></div>
+    <div class="measure-handle right" id="mh-right" aria-label="본문 폭 조절"></div>
     <section id="editor-wrap">
       <div id="empty" class="empty">목록에서 문서를 고르거나 ⌘N으로 새 문서를 만드세요. 구글 드라이브를 연결하면 저장된 원고를 불러와요.</div>
       <div id="editor"></div>

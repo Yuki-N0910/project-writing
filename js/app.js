@@ -632,7 +632,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.45';
+const APP_VERSION = '1.0.46';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -670,6 +670,9 @@ async function openSettings() {
   const persisted = navigator.storage?.persisted ? await navigator.storage.persisted() : false;
   const cid = el('input', { type: 'text', value: localStorage.getItem('writer.clientId') || '', placeholder: '…apps.googleusercontent.com' });
   const size = el('input', { type: 'range', min: '14', max: '28', value: localStorage.getItem('writer.fontSize') || '18' });
+  const widthRange = el('input', { type: 'range', min: String(MEASURE_MIN), max: String(MEASURE_MAX), step: '10', value: String(measure()) });
+  const widthLabel = el('span', { text: `본문 폭 (${measure()}px) · 이 기기에만 저장` });
+  widthRange.oninput = () => { setMeasure(Number(widthRange.value)); widthLabel.textContent = `본문 폭 (${widthRange.value}px) · 이 기기에만 저장`; };
   const sizeLabel = el('span', { text: `글자 크기 (${size.value}px)` });
   size.oninput = () => { applyPrefs({ fontSize: size.value }); sizeLabel.textContent = `글자 크기 (${size.value}px)`; };
   const lh = el('select', {}, ['1.6', '1.85', '2.1', '2.4'].map(v => { const o = el('option', { value: v, text: v }); if (v === (localStorage.getItem('writer.lineHeight') || '1.85')) o.selected = true; return o; }));
@@ -715,6 +718,7 @@ async function openSettings() {
     el('div', { class: 'section' },
       el('label', {}, '테마', themeButtons()),
       el('label', {}, sizeLabel, size),
+      el('label', {}, widthLabel, widthRange),
       el('label', {}, '줄 간격', lh),
     ),
     el('div', { class: 'section' },
@@ -956,9 +960,18 @@ async function checkDeploy() {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkDeploy(); });
 
+// 본문 폭: 이 기기에만 저장 (기기마다 화면이 달라서 동기화 안 함)
+const MEASURE_MIN = 360, MEASURE_MAX = 1600, MEASURE_DEF = 672;
+const measure = () => Number(localStorage.getItem('writer.measure')) || MEASURE_DEF;
+function setMeasure(px, { save = true } = {}) {
+  document.documentElement.style.setProperty('--measure', Math.round(px) + 'px');
+  if (save) localStorage.setItem('writer.measure', String(Math.round(px)));
+  ui.segs[0]?.view?.requestMeasure();
+}
 function applyPrefs({ fontSize, lineHeight } = {}) {
   if (fontSize) localStorage.setItem('writer.fontSize', fontSize);
   if (lineHeight) localStorage.setItem('writer.lineHeight', lineHeight);
+  setMeasure(measure(), { save: false });
   document.documentElement.style.setProperty('--font-size', (localStorage.getItem('writer.fontSize') || '18') + 'px');
   document.documentElement.style.setProperty('--line-height', localStorage.getItem('writer.lineHeight') || '1.85');
   ui.segs.forEach(s => { if (!s.single && s.loaded) resize(s); });
@@ -970,6 +983,33 @@ function download(name, text, type) {
   const a = el('a', { href: url, download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/* ───────────── 본문 폭 끌어서 조절 ───────────── */
+// 본문 양옆 가장자리를 누르면 양쪽에 선이 나오고, 끌면 가운데 기준으로 양쪽이 같이 넓어지거나 좁아짐. 놓으면 선이 사라짐.
+for (const h of [document.getElementById('mh-left'), document.getElementById('mh-right')]) {
+  let id = null, cx = 0, cur = 0;
+  h.addEventListener('pointerdown', e => {
+    if (e.button > 0) return;
+    e.preventDefault(); h.setPointerCapture(e.pointerId); id = e.pointerId;
+    const r = document.getElementById('main').getBoundingClientRect(); cx = r.left + r.width / 2;
+    cur = measure(); document.body.classList.add('measuring');
+  });
+  h.addEventListener('pointermove', e => {
+    if (e.pointerId !== id) return;
+    const maxW = document.getElementById('main').clientWidth;
+    const side = h.id === 'mh-left' ? -1 : 1;
+    let v = 2 * side * (e.clientX - cx) + 48; // 글자 가장자리 → 본문 폭(안쪽 여백 24px×2 포함). 반대편으로 넘어가도 좁아지기만 함
+    const hi = Math.min(MEASURE_MAX, maxW);
+    if (v < MEASURE_MIN) v = MEASURE_MIN - rubber(MEASURE_MIN - v, 200); else if (v > hi) v = hi + rubber(v - hi, 200);
+    cur = v; setMeasure(v, { save: false });
+  });
+  const end = e => {
+    if (e.pointerId !== id) return; id = null;
+    document.body.classList.remove('measuring');
+    setMeasure(Math.min(Math.max(cur, MEASURE_MIN), Math.min(MEASURE_MAX, document.getElementById('main').clientWidth)));
+  };
+  h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
 }
 
 /* ───────────── 크기 조절 (사이드바 폭, 목록/대화창 높이) ───────────── */

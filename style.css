@@ -2,7 +2,7 @@
   --bg: #1e1e1e; --side: #252526; --line: #333; --text: #e6e6e6; --muted: #8a8a8a;
   --accent: #4ea1ff; --sel: #37373d; --warn: #e5a14b; --bad: #f0716a; --ok: #6cc28a;
   --tap: 40px; --bar-h: 48px; --side-w: 300px; --chat-h: 320px;
-  --font-size: 18px; --line-height: 1.85; --measure: 42rem;
+  --font-size: 18px; --line-height: 1.85; --measure: 672px;
   --safe-top: env(safe-area-inset-top); --safe-bottom: max(env(safe-area-inset-bottom) - 18px, 2px); /* 아이패드 실측: 아래 안전 영역 20px → 2px만 남기고 바를 그만큼 내림 */
   color-scheme: dark;
 }
@@ -86,7 +86,7 @@ body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right
 @media (hover: none) { .row .more { opacity: 0; pointer-events: none; } .row.selected .more { opacity: 1; pointer-events: auto; } }
 .row .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); flex: none; }
 
-#main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-top: var(--safe-top); }
+#main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; padding-top: var(--safe-top); }
 #bottombar { border-top: 1px solid var(--line); height: calc(var(--bar-h) + var(--safe-bottom)); padding: 0 16px var(--safe-bottom) 16px;
   display: flex; align-items: center; gap: 14px; flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 #bottombar #count-total { margin-left: auto; }
@@ -265,3 +265,16 @@ html.no-select, html.no-select * { -webkit-user-select: none !important; user-se
 /* 스크롤바는 보이지 않게 (스크롤은 그대로 됨) */
 * { scrollbar-width: none; }
 *::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
+/* 본문 폭 손잡이: 본문 글자 가장자리(= 가운데 ± 폭/2 − 안쪽 여백 24px)에 투명하게 깔림 */
+.measure-handle { position: absolute; z-index: 5; top: calc(var(--safe-top) + 32px + var(--tap)); bottom: calc(var(--bar-h) + var(--safe-bottom));
+  width: 32px; touch-action: none; cursor: col-resize; }
+.measure-handle.left { left: max(0px, calc(50% - var(--measure) / 2 + 24px - 30px)); }
+.measure-handle.right { right: max(0px, calc(50% - var(--measure) / 2 + 24px - 30px)); }
+/* 잡는 영역은 글자 바깥쪽으로 치우치게(글자 클릭을 방해하지 않게), 선은 글자 가장자리 바로 바깥 */
+.measure-handle::after { content: ""; position: absolute; top: 0; bottom: 0; width: 2px; border-radius: 1px; background: var(--accent);
+  opacity: 0; transition: opacity 150ms ease-out; }
+.measure-handle.left::after { left: 24px; } .measure-handle.right::after { right: 24px; }
+body.measuring .measure-handle::after { opacity: .6; }
+body.measuring, body.measuring * { cursor: col-resize !important; user-select: none !important; -webkit-user-select: none !important; }
+#doc-head[hidden] ~ .measure-handle { display: none; }
