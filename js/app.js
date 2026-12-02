@@ -559,7 +559,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.28';
+const APP_VERSION = '1.0.29';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -938,6 +938,8 @@ addEventListener('orientationchange', () => { resetViewport(); setTimeout(resetV
 screen.orientation?.addEventListener?.('change', () => setTimeout(resetViewport, 50));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(resetViewport, 50); });
 addEventListener('pageshow', () => setTimeout(resetViewport, 50));
+// 키보드가 내려간 뒤 아래에 빈 공간이 남는 경우 대비
+document.addEventListener('focusout', () => setTimeout(resetViewport, 120));
 window.visualViewport?.addEventListener('resize', () => {
   clearTimeout(vvTimer);
   vvTimer = setTimeout(() => {
