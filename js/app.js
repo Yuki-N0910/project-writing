@@ -239,7 +239,8 @@ function modal(build) {
     // 창 바깥(어두운 배경)을 누르면 닫힘. 닫기·취소 버튼은 두지 않음
     d.onclick = e => { if (e.target === d) d.close(); };
     d.showModal();
-    const inp = f.querySelector('[data-autofocus]'); if (inp) { inp.focus(); inp.select(); }
+    const inp = f.querySelector('[data-autofocus]');
+    if (inp) { inp.focus(); inp.select(); } else document.activeElement?.blur(); // 설정 열 때 입력칸에 자동 포커스 → 아이패드 키보드 튀어나옴 방지
   });
 }
 function ask(title, value = '', okLabel = '확인') {
@@ -557,7 +558,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.23';
+const APP_VERSION = '1.0.24';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -910,11 +911,21 @@ $('#scrim').onclick = () => document.body.classList.remove('side-open');
 
 // iPadOS 26 버그: 화면 키보드가 닫힌 뒤 화면 높이가 줄어든 채로 남음 → 다시 계산시키기
 let vvTimer = null;
+// 회전하거나 앱으로 돌아왔을 때: 페이지가 밀리거나 확대된 채 남지 않게 원위치
+function resetViewport() {
+  window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0;
+  ui.segs.forEach(s => { if (!s.single && s.loaded) resize(s); });
+  ui.segs[0]?.view?.requestMeasure();
+}
+addEventListener('orientationchange', () => { resetViewport(); setTimeout(resetViewport, 300); });
+screen.orientation?.addEventListener?.('change', () => setTimeout(resetViewport, 50));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(resetViewport, 50); });
+addEventListener('pageshow', () => setTimeout(resetViewport, 50));
 window.visualViewport?.addEventListener('resize', () => {
   clearTimeout(vvTimer);
   vvTimer = setTimeout(() => {
     if (visualViewport.height < innerHeight * 0.85) return; // 키보드가 떠 있는 중
-    const app = $('#app'); app.style.display = 'none'; void app.offsetHeight; app.style.display = '';
+    resetViewport();
   }, 250);
 });
 

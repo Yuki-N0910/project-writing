@@ -26,8 +26,10 @@ button:active, .row:active { transform: scale(0.97); }
 @media (prefers-reduced-motion: reduce) { button:active, .row:active { transform: none; } }
 @media (pointer: coarse) { :root { --tap: 44px; } }
 #app { display: flex; position: fixed; inset: 0; }
-/* iPadOS 26 홈 화면 앱 버그: inset:0/dvh가 맨 아래 홈 인디케이터 영역을 안 덮음 → 100vh(lvh)로 끝까지 늘림 */
-@media (display-mode: standalone) { #app { bottom: auto; height: 100vh; height: 100lvh; } }
+/* 회전 버그 원인이던 100vh/lvh 고정 높이는 제거. 화면에 딱 붙이고(inset:0), 페이지 자체는 스크롤·확대되지 않게 고정.
+   (맨 아래 띠는 html 배경색을 본문색과 같게 해서 이어져 보이게 처리) */
+html, body { overflow: hidden; overscroll-behavior: none; }
+body { position: fixed; inset: 0; width: 100%; }
 /* 상태바 아래 흐릿한 영역을 단색으로 덮음 */
 body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right: 0; height: var(--safe-top);
   background: linear-gradient(to right, var(--side) 0 var(--side-w), var(--bg) var(--side-w)); pointer-events: none; }
