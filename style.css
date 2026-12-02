@@ -227,3 +227,6 @@ html, .cm-content, #editor textarea, #chat-input { -webkit-touch-callout: none; 
 
 /* 겹치는 이름 뒤 출처 표시 (이름 칸 안에 작게) */
 .row .origin { font-size: 11px; color: var(--muted); margin-left: 4px; }
+
+/* 두 손가락 클릭 순간: 선택할 수 있는 것이 아무것도 없게 */
+html.no-select, html.no-select * { -webkit-user-select: none !important; user-select: none !important; -webkit-touch-callout: none !important; }

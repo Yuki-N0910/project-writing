@@ -429,11 +429,15 @@ function attachMouseControl(view) {
     if (!guardTimer) {
       saved = view.state.selection;
       dom.setAttribute('contenteditable', 'false');
+      // 포커스·선택까지 완전히 빼서, 입력칸이 없는 것처럼 만듦 (AutoFill 메뉴도 입력칸이 있어야 뜸)
+      document.activeElement?.blur?.();
       getSelection()?.removeAllRanges();
+      document.documentElement.classList.add('no-select');
     }
     clearTimeout(guardTimer);
     guardTimer = setTimeout(() => {
       guardTimer = null;
+      document.documentElement.classList.remove('no-select');
       dom.setAttribute('contenteditable', 'true');
       view.focus();
       if (saved) view.dispatch({ selection: saved });
@@ -628,7 +632,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.35';
+const APP_VERSION = '1.0.36';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
