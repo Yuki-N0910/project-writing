@@ -321,8 +321,8 @@ body.measuring, body.measuring * { cursor: col-resize !important; user-select: n
 #chat.in-session .chat-title { flex: 1; max-width: none; font-size: 13px; color: var(--text); font-weight: 500; padding: 2px 6px; margin-right: 6px; }
 .chat-title { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 55%; padding-right: 8px; }
 .chat-sess { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px; min-height: var(--tap); }
-.chat-sess-title { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chat-sess-date { font-size: 11px; color: var(--muted); flex: none; }
+.chat-sess-title { flex: 0 1 auto; min-width: 0; cursor: text; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-sess-date { font-size: 11px; color: var(--muted); flex: none; margin-left: auto; padding-left: 12px; }
 /* 접힌 상태: 머리줄만 */
 #chat.folded { height: auto !important; flex: none; }
 #chat.folded #chat-msgs, #chat.folded .chat-input-row, #chat.folded .chat-back, #chat.folded .chat-title { display: none; }

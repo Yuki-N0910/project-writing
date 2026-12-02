@@ -220,16 +220,19 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
         const t = document.createElement('span'); t.className = 'chat-sess-title'; t.textContent = s.title || '(제목 없음)';
         const d = document.createElement('span'); d.className = 'chat-sess-date'; d.textContent = new Date(s.updatedAt).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' });
         b.append(t, d);
-        b.onclick = () => { if (swipe.consumeClick(wrap)) return; current = s.id; history = s.messages || []; render(); };
+        b.onclick = e => {
+          if (swipe.consumeClick(wrap)) return;
+          if (t.isContentEditable) return;
+          // 제목 글자를 누르면 그 자리에서 이름 바꾸기 (화면 키보드가 올라옴), 나머지 부분을 누르면 대화 열기
+          if (e.target.closest('.chat-sess-title')) { editInPlace(t, s); return; }
+          current = s.id; history = s.messages || []; render();
+        };
         del.onclick = () => {
           wrap.style.height = wrap.offsetHeight + 'px'; wrap.offsetHeight;
           wrap.classList.add('removing'); wrap.style.height = '0px';
           setTimeout(() => { sessions = sessions.filter(x => x.id !== s.id); saveSessions(); render(); }, 220);
         };
         wrap.append(del, b); swipe.attach(wrap, b);
-        // 목록에서 제목을 길게 누르면 그 자리에서 이름 바꾸기 (한 번 누르면 대화 열기)
-        longPress(b, { onArm: () => {}, onFire: () => { if (!swipe.isOpen(wrap)) editInPlace(t, s); } });
-        t.addEventListener('click', e => { if (t.isContentEditable) e.stopPropagation(); });
         b.addEventListener('keydown', e => { if (t.isContentEditable && e.key === ' ') e.stopPropagation(); });
         box.append(wrap);
       }
