@@ -187,7 +187,7 @@ body.resizing.rz-col { cursor: col-resize !important; } body.resizing.rz-row { c
 @media (prefers-reduced-motion: reduce) { .settle { transition: none; } }
 @media (max-width: 759px) { .resizer.v { display: none; } }
 /* 편집기 위 길게 누르기/두 손가락 탭 메뉴 억제 */
-.cm-content, #editor textarea { -webkit-touch-callout: none; }
+html, .cm-content, #editor textarea, #chat-input { -webkit-touch-callout: none; }
 
 /* 휴지통 폴더 */
 .row.trashed .name { color: var(--muted); }
@@ -216,3 +216,7 @@ body.resizing.rz-col { cursor: col-resize !important; } body.resizing.rz-row { c
 .cm-searchMatch { background: color-mix(in srgb, var(--warn) 35%, transparent); }
 .cm-searchMatch-selected { background: color-mix(in srgb, var(--accent) 40%, transparent); }
 .cm-search button[name=close] { display: none; }
+
+/* 앱 업데이트 진행 표시: 오른쪽 위, 테두리 없이 */
+#deploy { position: fixed; z-index: 36; top: calc(var(--safe-top) + 10px); right: 14px; font-size: 12px; color: var(--accent);
+  font-variant-numeric: tabular-nums; pointer-events: none; }

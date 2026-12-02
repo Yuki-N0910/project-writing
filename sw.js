@@ -1,6 +1,6 @@
 // 앱 화면 파일을 기기에 저장해서 오프라인에서도 열리게 한다. (원고는 IndexedDB에 따로 저장됨)
-const CACHE = 'writer-v22';
-const FILES = ['./', 'index.html', 'style.css', 'js/app.js', 'js/store.js', 'js/db.js', 'js/sync.js', 'js/drive.js', 'js/chat.js', 'js/vendor-cm.js',
+const CACHE = 'writer-v23';
+const FILES = ['./', 'index.html', 'style.css', 'js/app.js', 'js/store.js', 'js/db.js', 'js/sync.js', 'js/drive.js', 'js/chat.js', 'js/scriv.js', 'js/vendor-zip.js', 'js/vendor-cm.js',
   'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

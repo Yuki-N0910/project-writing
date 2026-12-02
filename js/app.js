@@ -2,6 +2,7 @@ import { store, countChars } from './store.js';
 import { sync } from './sync.js';
 import { drive, redirectUri } from './drive.js';
 import { initChat, chatPrefs, MODELS } from './chat.js';
+import { readScrivener } from './scriv.js';
 import { EditorView, EditorState, keymap, drawSelection, history, historyKeymap, defaultKeymap, search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches } from './vendor-cm.js';
 
 // 이 앱의 구글 OAuth 클라이언트 ID (공개돼도 되는 값). 기기마다 붙여넣지 않아도 되게 기본값으로 넣어둠.
@@ -556,7 +557,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.22';
+const APP_VERSION = '1.0.23';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -639,6 +640,12 @@ async function openSettings() {
         el('button', { type: 'button', text: '전체 텍스트(.txt)', onclick: async () => download(`원고 전체 ${today()}.txt`, await store.exportPlainText(null), 'text/plain') }),
         el('button', { type: 'button', text: '백업 파일 받기', onclick: async () => { await flushAll(); download(`글쓰기 백업 ${today()}.json`, JSON.stringify(await store.exportBackup()), 'application/json'); } }),
         el('button', { type: 'button', text: '백업에서 가져오기', onclick: () => { done(); $('#file-import').click(); } }),
+      ),
+      el('p', { text: '스크리브너 가져오기: 스크리브너의 백업 파일(.zip)이나 .scriv를 압축한 zip을 고르세요. 맥에서는 .scriv 폴더를 그대로 골라도 돼요. 글은 일반 텍스트로 들어와요(서식 제외).' }),
+      el('div', { class: 'btns' },
+        el('button', { type: 'button', text: 'zip에서 가져오기', onclick: () => { done(); $('#scriv-file').click(); } }),
+        /iPad|iPhone|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 ? null
+          : el('button', { type: 'button', text: '.scriv 폴더에서 가져오기', onclick: () => { done(); $('#scriv-dir').click(); } }),
       ),
       el('p', { text: persisted ? '이 기기 저장공간: 보호됨 (브라우저가 임의로 지우지 않음)' : '이 기기 저장공간: 보호 안 됨. 홈 화면에 추가해서 쓰면 더 안전해요.' }),
     ),
@@ -764,6 +771,60 @@ function themeButtons() {
 }
 matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme());
 
+/* ───────────── 스크리브너 가져오기 ───────────── */
+async function importScrivener(input) {
+  let proj;
+  try { proj = await readScrivener(input); }
+  catch (err) { confirmBox('가져오기 실패', String(err.message || err)); return; }
+  const ok = await confirmBox(`"${proj.title}" 가져오기`, `문서 ${fmt(proj.docs)}개, ${fmt(proj.chars)}자를 새 폴더로 가져와요. 지금 원고는 그대로 둬요.`, '가져오기');
+  if (!ok) return;
+  const top = await store.create('folder', null, proj.title);
+  const add = async (nodes, parent) => {
+    for (const n of nodes) {
+      const c = await store.create(n.type, parent, n.title);
+      if (n.type === 'doc') { if (n.text) await store.setText(c.id, n.text); }
+      else await add(n.children, c.id);
+    }
+  };
+  await add(proj.tree, top.id);
+  toggle(top.id, true); select(top.id, { focusEditor: false }); sync.soon();
+}
+$('#scriv-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importScrivener(f); };
+$('#scriv-dir').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) importScrivener(fs); };
+
+/* ───────────── 앱 업데이트 진행 표시 (GitHub Actions) ───────────── */
+// 저장소에 새 버전이 올라가 배포가 도는 동안 오른쪽 위에 'Update app... (1m 12s)'처럼 경과 시간을 센다.
+const repo = (() => {
+  const m = /^([^.]+)\.github\.io$/.exec(location.hostname);
+  const name = location.pathname.split('/').filter(Boolean)[0];
+  return m && name ? `${m[1]}/${name}` : null;
+})();
+const fmtElapsed = s => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
+let deployStart = null, deployTick = null, deployTimer = null, wasDeploying = false;
+async function checkDeploy() {
+  clearTimeout(deployTimer);
+  if (!repo || document.visibilityState !== 'visible' || !navigator.onLine) { deployTimer = setTimeout(checkDeploy, 90_000); return; }
+  let active = null;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${repo}/actions/runs?per_page=5`, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } });
+    if (r.ok) active = (await r.json()).workflow_runs?.find(w => ['queued', 'in_progress', 'waiting', 'requested', 'pending'].includes(w.status)) || null;
+  } catch {}
+  const el2 = $('#deploy');
+  if (active) {
+    deployStart = Date.parse(active.run_started_at || active.created_at) || Date.now();
+    wasDeploying = true;
+    const tick = () => { el2.textContent = `Update app... (${fmtElapsed(Math.max(0, Math.round((Date.now() - deployStart) / 1000)))})`; };
+    tick(); el2.hidden = false;
+    clearInterval(deployTick); deployTick = setInterval(tick, 1000);
+    deployTimer = setTimeout(checkDeploy, 15_000);
+  } else {
+    clearInterval(deployTick); el2.hidden = true;
+    if (wasDeploying) { wasDeploying = false; navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); }
+    deployTimer = setTimeout(checkDeploy, 90_000);
+  }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkDeploy(); });
+
 function applyPrefs({ fontSize, lineHeight } = {}) {
   if (fontSize) localStorage.setItem('writer.fontSize', fontSize);
   if (lineHeight) localStorage.setItem('writer.lineHeight', lineHeight);
@@ -835,7 +896,10 @@ let multiTouchAt = 0;
 $('#editor-wrap').addEventListener('touchstart', e => {
   if (e.touches.length >= 2) { multiTouchAt = Date.now(); e.preventDefault(); }
 }, { passive: false });
-$('#editor-wrap').addEventListener('contextmenu', e => { if (Date.now() - multiTouchAt < 800) e.preventDefault(); });
+// 트랙패드 두 손가락 클릭(보조 클릭)·우클릭으로 뜨는 붙여넣기/선택/전체 선택 메뉴는 앱 어디서도 띄우지 않음
+document.addEventListener('contextmenu', e => { e.preventDefault(); }, true);
+document.addEventListener('pointerdown', e => { if (e.button === 2) e.preventDefault(); }, true);
+document.addEventListener('mousedown', e => { if (e.button === 2) e.preventDefault(); }, true);
 
 /* ───────────── 레이아웃 / 시작 ───────────── */
 $('#btn-side').onclick = () => {
@@ -936,7 +1000,7 @@ async function start() {
   if (ui.selected && !store.get(ui.selected)) ui.selected = null;
   renderTree();
   openEditor();
-  renderAccount(); refreshAccount();
+  renderAccount(); refreshAccount(); checkDeploy();
   if (back?.error) {
     const why = { access_denied: '구글에서 허용을 누르지 않았어요.', state_mismatch: '로그인 확인값이 맞지 않아요. 다시 시도해 주세요.',
       interaction_required: '다시 로그인이 필요해요.', login_required: '다시 로그인이 필요해요.' }[back.error] || back.error;
