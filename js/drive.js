@@ -10,20 +10,7 @@ const TOKEN_KEY = 'writer.driveToken';
 
 export class AuthError extends Error {}
 
-let tokenClient = null;
 let token = null;
-
-function loadGis() {
-  if (window.google?.accounts?.oauth2) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = 'https://accounts.google.com/gsi/client';
-    s.async = true;
-    s.onload = resolve;
-    s.onerror = () => reject(new Error('구글 로그인 스크립트를 불러오지 못했습니다'));
-    document.head.appendChild(s);
-  });
-}
 
 function savedToken() {
   try {
@@ -33,32 +20,45 @@ function savedToken() {
   return null;
 }
 
+// 앱 주소 (구글 콘솔의 '승인된 리디렉션 URI'에 이 주소를 그대로 넣어야 함)
+export const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
+
 export const drive = {
   isConnected: () => !!(token || savedToken()),
   hasValidToken() { token = token && token.expiresAt > Date.now() + 60_000 ? token : savedToken(); return !!token; },
 
-  // 반드시 버튼 클릭 같은 사용자 동작 안에서 호출해야 팝업이 막히지 않는다
-  async connect(clientId, { silent = false } = {}) {
-    await loadGis();
-    return new Promise((resolve, reject) => {
-      tokenClient = google.accounts.oauth2.initTokenClient({
-        client_id: clientId,
-        scope: SCOPE,
-        callback: resp => {
-          if (resp.error) return reject(new AuthError(resp.error));
-          token = { access: resp.access_token, expiresAt: Date.now() + (resp.expires_in - 60) * 1000 };
-          localStorage.setItem(TOKEN_KEY, JSON.stringify(token));
-          resolve();
-        },
-        error_callback: err => reject(new AuthError(err?.type || '로그인 취소')),
-      });
-      tokenClient.requestAccessToken({ prompt: silent ? '' : 'consent' });
+  // 팝업 대신 구글 로그인 화면으로 이동했다가 앱으로 돌아오는 방식 (아이패드 홈 화면 앱에서도 동작)
+  connect(clientId, { silent = false } = {}) {
+    const state = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    localStorage.setItem('writer.oauthState', state);
+    const p = new URLSearchParams({
+      client_id: clientId, redirect_uri: redirectUri(), response_type: 'token',
+      scope: SCOPE, include_granted_scopes: 'true', state,
     });
+    const hint = (() => { try { return JSON.parse(localStorage.getItem('writer.user'))?.emailAddress; } catch { return null; } })();
+    if (hint) p.set('login_hint', hint);
+    if (silent && hint) p.set('prompt', 'none');
+    location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + p);
+    return new Promise(() => {});
+  },
+
+  // 구글에서 돌아왔을 때 주소의 #access_token=... 을 읽고 주소를 깨끗하게 정리
+  handleRedirect() {
+    if (!location.hash.includes('access_token=') && !location.hash.includes('error=')) return null;
+    const h = new URLSearchParams(location.hash.slice(1));
+    history.replaceState(null, '', location.pathname + location.search);
+    const expected = localStorage.getItem('writer.oauthState');
+    localStorage.removeItem('writer.oauthState');
+    if (h.get('error')) return { error: h.get('error') };
+    if (!expected || h.get('state') !== expected) return { error: 'state_mismatch' };
+    token = { access: h.get('access_token'), expiresAt: Date.now() + (Number(h.get('expires_in') || 3600) - 60) * 1000 };
+    localStorage.setItem(TOKEN_KEY, JSON.stringify(token));
+    return { ok: true };
   },
 
   disconnect() {
     const t = token || savedToken();
-    if (t && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(t.access, () => {});
+    if (t) fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(t.access), { method: 'POST' }).catch(() => {});
     token = null;
     localStorage.removeItem(TOKEN_KEY);
   },

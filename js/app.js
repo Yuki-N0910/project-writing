@@ -1,6 +1,6 @@
 import { store, countChars } from './store.js';
 import { sync } from './sync.js';
-import { drive } from './drive.js';
+import { drive, redirectUri } from './drive.js';
 import { initChat, chatPrefs, MODELS } from './chat.js';
 import { EditorView, EditorState, keymap, drawSelection, history, historyKeymap, defaultKeymap } from './vendor-cm.js';
 
@@ -452,7 +452,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = 11;
+const APP_VERSION = 12;
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -473,8 +473,8 @@ $('#sync-chip').onclick = async () => {
 async function connectDrive(silent = false) {
   const id = localStorage.getItem('writer.clientId');
   if (!id) return openSettings();
-  try { await drive.connect(id, { silent }); refreshAccount(); await flushAll(); await sync.run(); }
-  catch (e) { await confirmBox('드라이브 연결 실패', String(e.message || e), '확인'); }
+  await flushAll(); // 구글 화면으로 넘어가기 전에 쓰던 글 저장
+  drive.connect(id, { silent });
 }
 
 /* ───────────── 설정 ───────────── */
@@ -493,6 +493,7 @@ async function openSettings() {
     el('h3', { text: '설정' }),
     el('div', { class: 'section' },
       el('label', {}, '구글 드라이브 OAuth 클라이언트 ID', cid),
+      el('p', { text: `구글 콘솔에 넣을 주소: ${redirectUri()}` }),
       el('p', { text: drive.hasValidToken() ? '드라이브에 연결되어 있어요. 원고는 드라이브의 "글쓰기 (Writer)" 폴더에 .txt 파일로 저장됩니다.' : '연결하면 원고가 드라이브의 "글쓰기 (Writer)" 폴더에 .txt 파일로 저장돼요. 이 앱이 만든 파일만 접근합니다.' }),
       el('div', { class: 'btns' },
         drive.hasValidToken() ? el('button', { type: 'button', text: '연결 해제', onclick: () => { drive.disconnect(); localStorage.removeItem('writer.user'); renderAccount(); sync.run(); done(); } }) : null,
@@ -625,6 +626,7 @@ addEventListener('keydown', e => {
 });
 
 async function start() {
+  const back = drive.handleRedirect();
   applyTheme();
   applyPrefs();
   navigator.storage?.persist?.().catch(() => {});
@@ -643,6 +645,11 @@ async function start() {
   renderTree();
   openEditor();
   renderAccount(); refreshAccount();
+  if (back?.error) {
+    const why = { access_denied: '구글에서 허용을 누르지 않았어요.', state_mismatch: '로그인 확인값이 맞지 않아요. 다시 시도해 주세요.',
+      interaction_required: '다시 로그인이 필요해요.', login_required: '다시 로그인이 필요해요.' }[back.error] || back.error;
+    setTimeout(() => confirmBox('드라이브 연결 실패', why), 300);
+  }
   chat = initChat({
     isRepeatChar, openSettings,
     async getContext() {
