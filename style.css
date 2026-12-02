@@ -3,7 +3,7 @@
   --accent: #4ea1ff; --sel: #37373d; --warn: #e5a14b; --bad: #f0716a; --ok: #6cc28a;
   --tap: 40px; --bar-h: 64px; --side-w: 300px; --chat-h: 320px;
   --font-size: 18px; --line-height: 1.85; --measure: 42rem;
-  --safe-top: env(safe-area-inset-top); --safe-bottom: max(env(safe-area-inset-bottom), 12px);
+  --safe-top: env(safe-area-inset-top); --safe-bottom: max(env(safe-area-inset-bottom) - 18px, 2px); /* 아이패드 실측: 아래 안전 영역 20px → 2px만 남기고 바를 그만큼 내림 */
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
