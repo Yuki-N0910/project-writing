@@ -598,7 +598,7 @@ function updateCounts() {
     const seg = ui.focused || (ui.segs.length === 1 ? ui.segs[0] : null);
     if (seg && seg.loaded) {
       const c = countChars(seg.get());
-      $('#count-doc').textContent = `이 문서 ${fmt(c.withSpaces)}자 (공백 제외 ${fmt(c.noSpaces)}자)`;
+      $('#count-doc').textContent = `${fmt(c.withSpaces)}자 (공백 제외 ${fmt(c.noSpaces)}자)`;
     } else $('#count-doc').textContent = '';
     const n = store.get(ui.selected);
     $('#count-total').textContent = n && n.type === 'folder' ? `폴더 전체 ${fmt(store.folderChars(n.id))}자` : '';
@@ -633,7 +633,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.42';
+const APP_VERSION = '1.0.43';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -641,6 +641,9 @@ sync.onStatus(s => {
   chip.className = 'chip ' + s.state;
   chip.textContent = LABEL[s.state] + (s.state === 'synced' && s.detail ? ' ' + s.detail : '');
   chip.title = s.state === 'error' ? s.detail : '';
+  const dot = $('#sync-dot');
+  dot.className = 'sync-dot ' + s.state;
+  dot.title = LABEL[s.state] + (s.state === 'synced' && s.detail ? ' ' + s.detail : '') + (s.state === 'error' ? ': ' + s.detail : '');
   if (s.state === 'synced' || s.state === 'syncing') renderTreeSoon();
 });
 $('#sync-chip').onclick = async () => {
@@ -741,7 +744,12 @@ async function openSettings() {
   ]);
 }
 $('#btn-settings').onclick = openSettings;
-$('#account').onclick = () => (drive.hasValidToken() ? openSettings() : connectDrive(false));
+$('#account').onclick = async () => {
+  const s = sync.status();
+  if (!drive.hasValidToken()) return connectDrive(s.state === 'auth');
+  if (s.state === 'error') { const ok = await confirmBox('동기화 오류', s.detail + '\n\n원고는 기기에 안전하게 저장되어 있어요.', '다시 시도'); if (ok) { await flushAll(); sync.run(); } return; }
+  openSettings();
+};
 $('#btn-settings2').onclick = openSettings;
 
 /* ───────────── 계정 표시 ───────────── */

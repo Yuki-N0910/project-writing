@@ -52,7 +52,17 @@ body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right
   display: grid; place-items: center; font-size: 13px; font-weight: 600; color: var(--muted); }
 .acc-name { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .acc-sub { font-size: 13px; color: var(--muted); white-space: nowrap; flex: none; }
-.acc-caret { color: var(--muted); font-size: 12px; flex: none; margin-top: -4px; }
+.account { gap: 6px; }
+.account .avatar { margin-right: 4px; }
+/* 동기화 상태 점: 이름 바로 옆. 파랑=동기화 중, 초록=완료, 주황=연결 필요, 빨강=오류, 회색=오프라인 */
+.sync-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: transparent; transition: background-color 200ms ease-out; }
+.sync-dot.syncing { background: var(--accent); }
+.sync-dot.synced { background: var(--ok); }
+.sync-dot.auth { background: var(--warn); }
+.sync-dot.error { background: var(--bad); }
+.sync-dot.offline { background: var(--muted); }
+@media (prefers-reduced-motion: no-preference) { .sync-dot.syncing { animation: dot-pulse 1.2s ease-in-out infinite; } }
+@keyframes dot-pulse { 50% { opacity: .35; } }
 
 .row { display: flex; align-items: center; gap: 6px; padding: 0 4px; height: var(--tap); border-radius: 6px; cursor: default;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -77,9 +87,12 @@ body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right
 .row .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); flex: none; }
 
 #main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-top: var(--safe-top); }
-#bottombar { border-top: 1px solid var(--line); height: calc(var(--bar-h) + var(--safe-bottom)); padding: 0 8px var(--safe-bottom) 14px;
+#bottombar { border-top: 1px solid var(--line); height: calc(var(--bar-h) + var(--safe-bottom)); padding: 0 16px var(--safe-bottom) 16px;
   display: flex; align-items: center; gap: 14px; flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-#bottombar #sync-chip { margin-left: auto; }
+#bottombar #count-total { margin-left: auto; }
+#bottombar #count-total:empty + #count-doc { margin-left: auto; }
+/* 사이드바가 보이면 동기화 표시는 계정 옆 점으로 대신함 */
+@media (min-width: 760px) { body:not(.side-hidden) #bottombar #sync-chip { display: none; } }
 #bottombar #btn-side { margin-left: -8px; }
 #doc-head { flex: none; height: calc(32px + var(--tap)); padding-top: 32px; display: flex; justify-content: center; }
 #doc-head[hidden] { display: none; }
