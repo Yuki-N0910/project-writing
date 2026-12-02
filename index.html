@@ -20,8 +20,8 @@
   <aside id="sidebar">
     <div class="side-head">
       <span class="side-label" id="project-name" title="눌러서 이름 바꾸기">원고</span>
-      <button id="btn-new-doc" class="mini" title="새 문서">＋ 문서</button>
-      <button id="btn-new-folder" class="mini" title="새 폴더">＋ 폴더</button>
+      <button id="btn-new-folder" class="icon" title="새 폴더 (⇧⌘N)" aria-label="새 폴더"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6c0-.9.7-1.7 1.7-1.7h3.4l1.7 1.9h6.5c.9 0 1.7.7 1.7 1.7v6.6c0 .9-.8 1.7-1.7 1.7H4.2c-1 0-1.7-.8-1.7-1.7z"/><path d="M10 9v4.5M7.75 11.25h4.5"/></svg></button>
+      <button id="btn-side-close" class="icon" title="사이드바 닫기 (⌘\)" aria-label="사이드바 닫기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M8 3.5v13"/></svg></button>
     </div>
     <div id="tree" role="tree" tabindex="0" aria-label="원고 목록"></div>
     <div class="resizer h" id="rz-chat" role="separator" aria-orientation="horizontal" aria-label="목록과 대화창 크기 조절" title="끌어서 크기 조절 · 두 번 눌러 원래대로"></div>
@@ -52,7 +52,6 @@
       <div id="editor"></div>
     </section>
     <footer id="bottombar">
-      <button id="btn-side" class="icon" title="목록" aria-label="목록"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M8 3.5v13"/></svg></button>
       <span id="save-state" hidden></span>
       <button id="sync-chip" class="chip" title="동기화"></button>
       <span id="count-total"></span>
@@ -62,6 +61,7 @@
   </main>
 </div>
 <div id="scrim"></div>
+<button id="btn-side" class="side-float" title="사이드바 열기 (⌘\)" aria-label="사이드바 열기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M8 3.5v13"/></svg></button>
 <div id="menu" class="menu" hidden></div>
 <dialog id="modal"><form method="dialog" id="modal-form"></form></dialog>
 <input type="file" id="file-import" accept=".json,application/json" hidden>

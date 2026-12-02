@@ -322,7 +322,6 @@ function insertionPoint() {
   if (s.type === 'folder') return [s.id, null];
   return [s.parentId, s.id];
 }
-$('#btn-new-doc').onclick = () => { const [p, a] = insertionPoint(); newNode('doc', p, a); };
 $('#btn-new-folder').onclick = () => { const [p, a] = insertionPoint(); newNode('folder', p, a); };
 
 function openTrashMenu(id, anchor) {
@@ -633,7 +632,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.43';
+const APP_VERSION = '1.0.44';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -662,6 +661,11 @@ async function connectDrive(silent = false) {
 }
 
 /* ───────────── 설정 ───────────── */
+// 설정 제목 옆 동기화 상태 글자 ('동기화됨 오후 11:41'), ver와 같은 크기
+function syncLabel() {
+  const s = sync.status();
+  return el('span', { class: 'sync-label ' + s.state, text: LABEL[s.state] + (s.state === 'synced' && s.detail ? ' ' + s.detail : '') });
+}
 async function openSettings() {
   const persisted = navigator.storage?.persisted ? await navigator.storage.persisted() : false;
   const cid = el('input', { type: 'text', value: localStorage.getItem('writer.clientId') || '', placeholder: '…apps.googleusercontent.com' });
@@ -680,7 +684,7 @@ async function openSettings() {
   const model = el('select', {}, MODELS.map(([v, label]) => { const o = el('option', { value: v, text: label }); if (v === chatPrefs.model()) o.selected = true; return o; }));
   model.onchange = () => chatPrefs.setModel(model.value);
   await modal(done => [
-    el('div', { class: 'modal-head' }, el('h3', { text: '설정' }), el('span', { class: 'ver', text: `ver ${APP_VERSION}` })),
+    el('div', { class: 'modal-head' }, el('h3', { text: '설정' }), syncLabel(), el('span', { class: 'ver', text: `ver ${APP_VERSION}` })),
     el('div', { class: 'section' },
       el('label', {}, '구글 드라이브 OAuth 클라이언트 ID', cid),
       el('p', { text: `구글 콘솔에 넣을 주소: ${redirectUri()}` }),
@@ -1029,10 +1033,13 @@ document.addEventListener('pointerdown', e => { if (e.button === 2) e.preventDef
 document.addEventListener('mousedown', e => { if (e.button === 2) e.preventDefault(); }, true);
 
 /* ───────────── 레이아웃 / 시작 ───────────── */
-$('#btn-side').onclick = () => {
+// 사이드바 열기/닫기: 사이드바 머리줄의 닫기 버튼, 닫힌 뒤에는 같은 자리에 남는 동그란 열기 버튼
+function toggleSidebar() {
   if (narrow()) document.body.classList.toggle('side-open');
   else document.body.classList.toggle('side-hidden');
-};
+}
+$('#btn-side').onclick = toggleSidebar;
+$('#btn-side-close').onclick = toggleSidebar;
 $('#scrim').onclick = () => document.body.classList.remove('side-open');
 
 // iPadOS 26 버그: 화면 키보드가 닫힌 뒤 화면 높이가 줄어든 채로 남음 → 다시 계산시키기
@@ -1113,7 +1120,7 @@ addEventListener('keydown', e => {
       case 'KeyN': e.preventDefault(); { const [p, a] = insertionPoint(); newNode(e.shiftKey ? 'folder' : 'doc', p, a); } return; // ⌘N 새 문서, ⇧⌘N 새 폴더
       case 'KeyS': e.preventDefault(); flushAll().then(() => sync.run()); return;          // ⌘S 저장·동기화
       case 'Comma': e.preventDefault(); openSettings(); return;                              // ⌘, 설정
-      case 'Backslash': e.preventDefault(); $('#btn-side').click(); return;                  // ⌘\ 사이드바
+      case 'Backslash': e.preventDefault(); toggleSidebar(); return;                  // ⌘\ 사이드바
       case 'BracketLeft': e.preventDefault(); stepDocument(-1); return;                      // ⌘[ 이전 문서
       case 'BracketRight': e.preventDefault(); stepDocument(1); return;                      // ⌘] 다음 문서
       case 'KeyJ': e.preventDefault(); $('#chat-input').focus(); return;                     // ⌘J Claude에게 질문
@@ -1126,7 +1133,7 @@ addEventListener('keydown', e => {
       case 'ArrowDown': if (inTree) { e.preventDefault(); moveSelection(1e9); } return;
     }
   }
-  if (mod && e.altKey && e.code === 'KeyS') { e.preventDefault(); $('#btn-side').click(); return; } // ⌥⌘S 사이드바
+  if (mod && e.altKey && e.code === 'KeyS') { e.preventDefault(); toggleSidebar(); return; } // ⌥⌘S 사이드바
   if (e.key === 'Escape' && !$('#menu').hidden) { closeMenu(); return; }
   if (inTree && !mod) {
     if (e.key === 'ArrowUp') { e.preventDefault(); moveSelection(-1); }
