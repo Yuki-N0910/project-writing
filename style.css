@@ -180,9 +180,11 @@ body { background: transparent !important; }
 .chat-empty { font-size: 13px; color: var(--muted); line-height: 1.6; text-align: left; padding: 6px; }
 .msg { position: relative; font-size: 14px; line-height: 1.6; border-radius: 14px; padding: 8px 12px; max-width: 88%;
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform 160ms ease-out, filter 160ms ease-out; }
-/* 내 말: 오른쪽 회색 / Claude: 왼쪽, 강조색이 살짝 섞인 바탕 */
+/* 내 말: 오른쪽 회색 / Claude: 왼쪽, 연한 Claude 주황 바탕 */
 .msg.user { align-self: flex-end; background: var(--sel); border-bottom-right-radius: 5px; }
-.msg.assistant { align-self: flex-start; background: color-mix(in srgb, var(--accent) 13%, var(--bg)); border-bottom-left-radius: 5px; }
+.msg.assistant { align-self: flex-start; background: color-mix(in srgb, #d97757 15%, var(--bg)); border-bottom-left-radius: 5px; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .msg.assistant { background: color-mix(in srgb, #d97757 22%, var(--bg)); } }
+:root[data-theme=dark] .msg.assistant, :root[data-theme=black] .msg.assistant { background: color-mix(in srgb, #d97757 22%, var(--bg)); }
 .msg.pending .msg-text:empty::after { content: '…'; color: var(--muted); }
 .msg-text { overflow-wrap: anywhere; }
 .msg.user .msg-text { white-space: pre-wrap; }
