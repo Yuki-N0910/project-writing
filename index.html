@@ -18,17 +18,21 @@
 <body>
 <div id="app">
   <aside id="sidebar">
+    <div class="side-head">
+      <span class="side-label">원고</span>
+      <button id="btn-new-doc" class="mini" title="새 문서">＋ 문서</button>
+      <button id="btn-new-folder" class="mini" title="새 폴더">＋ 폴더</button>
+      <button id="btn-trash" class="mini" title="휴지통">휴지통</button>
+    </div>
     <div id="tree" role="tree"></div>
     <div class="side-foot">
-      <div class="side-actions">
-        <button id="btn-new-doc">＋ 문서</button>
-        <button id="btn-new-folder">＋ 폴더</button>
-        <button id="btn-trash" class="icon" title="휴지통">🗑</button>
-      </div>
       <button id="account" class="account" title="계정 / 설정">
         <span class="avatar" id="acc-avatar"></span>
-        <span class="acc-text"><span class="acc-name" id="acc-name">드라이브 연결 안 됨</span><span class="acc-mail" id="acc-mail">기기에만 저장 중 · 눌러서 연결</span></span>
+        <span class="acc-name" id="acc-name">기기에만 저장 중</span>
+        <span class="acc-sub" id="acc-mail"></span>
+        <span class="acc-caret">⌄</span>
       </button>
+      <button id="btn-settings2" class="icon" title="설정">⚙︎</button>
     </div>
   </aside>
   <main id="main">

@@ -516,6 +516,7 @@ async function openSettings() {
 }
 $('#btn-settings').onclick = openSettings;
 $('#account').onclick = openSettings;
+$('#btn-settings2').onclick = openSettings;
 
 /* ───────────── 계정 표시 ───────────── */
 function renderAccount() {
@@ -523,13 +524,13 @@ function renderAccount() {
   try { u = JSON.parse(localStorage.getItem('writer.user')); } catch {}
   const av = $('#acc-avatar');
   if (u && localStorage.getItem('writer.clientId')) {
-    $('#acc-name').textContent = u.displayName || '구글 계정';
-    $('#acc-mail').textContent = u.emailAddress || '';
+    $('#acc-name').textContent = u.displayName || u.emailAddress || '구글 계정';
+    $('#acc-mail').textContent = '· 드라이브';
     av.textContent = u.photoLink ? '' : (u.displayName || '?').slice(0, 1);
     av.style.backgroundImage = u.photoLink ? `url("${u.photoLink.replace(/"/g, '')}")` : '';
   } else {
-    $('#acc-name').textContent = '드라이브 연결 안 됨';
-    $('#acc-mail').textContent = '기기에만 저장 중 · 눌러서 연결';
+    $('#acc-name').textContent = '기기에만 저장 중';
+    $('#acc-mail').textContent = '';
     av.textContent = '☁︎'; av.style.backgroundImage = '';
   }
 }
@@ -587,7 +588,7 @@ function download(name, text, type) {
 /* ───────────── 레이아웃 / 시작 ───────────── */
 $('#btn-side').onclick = () => {
   if (narrow()) document.body.classList.toggle('side-open');
-  else document.body.classList.toggle('side-hidden');
+  else document.documentElement.classList.toggle('side-hidden-root', document.body.classList.toggle('side-hidden'));
 };
 $('#scrim').onclick = () => document.body.classList.remove('side-open');
 
