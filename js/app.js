@@ -451,7 +451,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = 9;
+const APP_VERSION = 10;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
   const chip = $('#sync-chip');
@@ -589,7 +589,7 @@ function download(name, text, type) {
 /* ───────────── 레이아웃 / 시작 ───────────── */
 $('#btn-side').onclick = () => {
   if (narrow()) document.body.classList.toggle('side-open');
-  else document.documentElement.classList.toggle('side-hidden-root', document.body.classList.toggle('side-hidden'));
+  else document.body.classList.toggle('side-hidden');
 };
 $('#scrim').onclick = () => document.body.classList.remove('side-open');
 

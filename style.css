@@ -123,9 +123,8 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 .seg-btns button.on { border-color: var(--accent); color: var(--accent); }
 body.side-hidden::before { background: var(--bg); }
 
-/* iPadOS 26에서 페이지가 못 덮는 맨 아래 띠는 html 배경으로 칠해진다.
-   그 배경을 사이드바/본문 색과 똑같이 칠해서 띠가 바와 이어져 보이게 한다. */
-html { background: linear-gradient(to right, var(--side) 0 299px, var(--line) 299px 300px, var(--bg) 300px) !important; }
-html.side-hidden-root { background: var(--bg) !important; }
-@media (max-width: 899px) { html { background: var(--bg) !important; } }
+/* iPadOS 26에서 페이지가 못 덮는 맨 아래 띠는 html의 '단색' 배경색으로 칠해진다 (그라데이션이면 흰색이 됨).
+   그래서 html은 본문색 단색으로, 사이드바 맨 아래 줄도 같은 색으로 맞춰서 띠와 이어지게 한다. */
+html { background: var(--bg) !important; }
 body { background: transparent !important; }
+.side-foot { background: var(--bg); }
