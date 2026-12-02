@@ -5,6 +5,18 @@ const listeners = new Set();
 const nodes = new Map();
 let remoteFetcher = null; // 기기에 본문이 없을 때 원격에서 받아오는 함수 (sync.js가 등록)
 
+// 이 기기 이름 (설정에서 바꿀 수 있음). 겹치는 제목 뒤에 'by iPad Pro_20261203'처럼 붙일 때 씀
+export function deviceName() {
+  const saved = localStorage.getItem('writer.deviceName');
+  if (saved) return saved;
+  const ua = navigator.userAgent;
+  if (/iPhone/.test(ua)) return 'iPhone';
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad';
+  if (/Macintosh/.test(ua)) return 'Mac';
+  if (/Android/.test(ua)) return 'Android';
+  if (/Windows/.test(ua)) return 'Windows';
+  return '이 기기';
+}
 export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2));
 
 export function countChars(text) {
@@ -84,6 +96,7 @@ export const store = {
     }
     const node = {
       id: uid(), parentId, type, title: title || (type === 'folder' ? '새 폴더' : '새 문서'),
+      origin: deviceName(), createdAt: Date.now(),
       order, updatedAt: Date.now(), dirty: true, deleted: false,
       remoteId: null, remoteVersion: null, chars: 0, hasContent: type === 'doc',
     };

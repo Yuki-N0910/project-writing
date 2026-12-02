@@ -41,6 +41,7 @@ async function pull(rootId) {
         type: p.type === 'folder' ? 'folder' : 'doc',
         title: p.type === 'folder' ? f.name : f.name.replace(/\.txt$/, ''),
         order: Number(p.order) || 0, updatedAt: Date.parse(f.modifiedTime) || Date.now(),
+        origin: p.origin || '', createdAt: Number(p.created) || Date.parse(f.createdTime) || 0,
         dirty: false, deleted: false, remoteId: f.id, remoteVersion: f.version,
         chars: Number(p.chars) || 0, hasContent: false,
       };
@@ -49,6 +50,8 @@ async function pull(rootId) {
       continue;
     }
     local.remoteId = f.id;
+    if (!local.origin && p.origin) { local.origin = p.origin; await store.applyRemote(local); }
+    if (!local.createdAt) { local.createdAt = Number(p.created) || Date.parse(f.createdTime) || 0; if (local.createdAt) await store.applyRemote(local); }
     if (f.version === local.remoteVersion) continue;
     if (!local.dirty) {
       local.title = local.type === 'folder' ? f.name : f.name.replace(/\.txt$/, '');
@@ -146,7 +149,7 @@ async function push(rootId) {
     }
     const parentRemote = n.parentId ? store.get(n.parentId)?.remoteId : rootId;
     if (!parentRemote) continue; // 부모가 아직 안 올라감: 다음 동기화 때
-    const props = { lid: n.id, type: n.type, order: String(n.order), chars: String(n.chars || 0) };
+    const props = { lid: n.id, type: n.type, order: String(n.order), chars: String(n.chars || 0), origin: n.origin || '', created: String(n.createdAt || '') };
     const text = n.type === 'doc' && n.hasContent ? (await db.getContent(n.id)) ?? '' : undefined;
     let r;
     if (!n.remoteId) {

@@ -5,7 +5,7 @@ const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const FOLDER = 'application/vnd.google-apps.folder';
-const FIELDS = 'id,name,mimeType,parents,appProperties,version,modifiedTime,trashed';
+const FIELDS = 'id,name,mimeType,parents,appProperties,version,modifiedTime,createdTime,trashed';
 const TOKEN_KEY = 'writer.driveToken';
 
 export class AuthError extends Error {}

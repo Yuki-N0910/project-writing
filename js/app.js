@@ -1,4 +1,4 @@
-import { store, countChars } from './store.js';
+import { store, countChars, deviceName } from './store.js';
 import { sync } from './sync.js';
 import { drive, redirectUri } from './drive.js';
 import { initChat, chatPrefs, MODELS } from './chat.js';
@@ -51,14 +51,19 @@ function renderTree() {
   const tree = $('#tree');
   const scroll = tree.scrollTop;
   const frag = document.createDocumentFragment();
+  // 같은 폴더 안에 같은 이름이 있으면 이름 뒤에 어느 기기에서 언제 만들었는지 붙여서 구분
+  const ymd = t => { if (!t) return ''; const d = new Date(t); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; };
+  const origin = n => ` by ${n.origin || '이전 기기'}${n.createdAt ? '_' + ymd(n.createdAt) : ''}`;
   const walk = (pid, depth) => {
-    for (const n of store.children(pid)) {
+    const kids = store.children(pid);
+    const counts = new Map(); kids.forEach(k => counts.set(k.title, (counts.get(k.title) || 0) + 1));
+    for (const n of kids) {
       const isFolder = n.type === 'folder';
       const open = ui.expanded.has(n.id);
       const row = el('div', { class: 'row' + (n.id === ui.selected ? ' selected' : ''), role: 'treeitem', 'data-id': n.id, draggable: 'true' },
         isFolder ? svgEl(SVG.chev, 'caret' + (open ? ' open' : '')) : el('span', { class: 'caret' }),
         svgEl(isFolder ? SVG.folder : SVG.doc, 'ico'),
-        el('span', { class: 'name', text: n.title }),
+        el('span', { class: 'name' }, n.title, counts.get(n.title) > 1 ? el('span', { class: 'origin', text: origin(n) }) : null),
         n.dirty && drive.isConnected() ? el('span', { class: 'dot', title: '아직 드라이브에 안 올라감' }) : null,
         el('span', { class: 'cnt', text: isFolder ? '' : (n.chars ? fmt(n.chars) : '') }),
         (() => { const b = el('button', { class: 'more', 'data-more': '1', title: '메뉴', 'aria-label': `${n.title} 메뉴` }); b.innerHTML = SVG.more; return b; })(),
@@ -139,6 +144,7 @@ projectName.addEventListener('click', () => {
 function startRename(row, id) {
   const name = row.querySelector('.name'); const n = store.get(id);
   if (!name || !n) return;
+  name.querySelector('.origin')?.remove(); // 이름만 고치게 출처 표시는 잠시 뺌
   row.draggable = false;
   name.contentEditable = 'true';
   name.focus();
@@ -600,7 +606,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.33';
+const APP_VERSION = '1.0.34';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -634,6 +640,8 @@ async function openSettings() {
   size.oninput = () => { applyPrefs({ fontSize: size.value }); sizeLabel.textContent = `글자 크기 (${size.value}px)`; };
   const lh = el('select', {}, ['1.6', '1.85', '2.1', '2.4'].map(v => { const o = el('option', { value: v, text: v }); if (v === (localStorage.getItem('writer.lineHeight') || '1.85')) o.selected = true; return o; }));
   lh.onchange = () => applyPrefs({ lineHeight: lh.value });
+  const devName = el('input', { type: 'text', value: deviceName(), placeholder: 'iPad Pro' });
+  devName.onchange = () => { const v = devName.value.trim(); v ? localStorage.setItem('writer.deviceName', v) : localStorage.removeItem('writer.deviceName'); };
   const ghTok = el('input', { type: 'password', value: localStorage.getItem('writer.ghToken') || '', placeholder: 'github_pat_…', autocomplete: 'off' });
   ghTok.onchange = () => { const v = ghTok.value.trim(); v ? localStorage.setItem('writer.ghToken', v) : localStorage.removeItem('writer.ghToken');
     localStorage.setItem('writer.settingsPending', '1'); sync.soon(500); deployEtag = null; deployTokenBad = false; checkDeploy(); };
@@ -647,6 +655,7 @@ async function openSettings() {
       el('label', {}, '구글 드라이브 OAuth 클라이언트 ID', cid),
       el('p', { text: `구글 콘솔에 넣을 주소: ${redirectUri()}` }),
       el('label', {}, 'GitHub 읽기 토큰 (업데이트 표시용)', ghTok),
+      el('label', {}, '이 기기 이름 (이름이 겹칠 때 "by 이름"으로 표시)', devName),
       el('p', { text: deployTokenBad ? '토큰이 맞지 않거나 만료됐어요. 새로 발급해서 넣어주세요.'
         : '넣으면 배포 확인 한도가 시간당 60회(같은 와이파이 합산)에서 5,000회(계정 기준)로 늘어나요. 드라이브의 "앱 설정.json"에도 저장돼서, 다른 기기에서 같은 계정으로 연결하면 자동으로 들어가요.' }),
       el('p', { text: drive.hasValidToken() ? '드라이브에 연결되어 있어요. 원고는 드라이브에서 사이드바 맨 위 이름과 같은 폴더에 .txt 파일로 저장돼요.' : '연결하면 원고가 드라이브에서 사이드바 맨 위 이름과 같은 폴더에 .txt 파일로 저장돼요. 이 앱이 만든 파일만 접근해요.' }),
