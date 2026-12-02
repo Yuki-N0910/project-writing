@@ -141,7 +141,7 @@ projectName.addEventListener('click', () => {
   projectName.addEventListener('blur', () => { projectName.removeEventListener('keydown', key); finish(true); }, { once: true });
 });
 
-function startRename(row, id) {
+function startRename(row, id, { thenEditor = false } = {}) {
   const name = row.querySelector('.name'); const n = store.get(id);
   if (!name || !n) return;
   name.querySelector('.origin')?.remove(); // 이름만 고치게 출처 표시는 잠시 뺌
@@ -160,8 +160,8 @@ function startRename(row, id) {
   };
   name.addEventListener('keydown', e => {
     if (e.isComposing || e.keyCode === 229) return; // 한글 조합 중 엔터는 무시
-    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
-    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); if (thenEditor) ui.segs[0]?.focus(); }
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); if (thenEditor) ui.segs[0]?.focus(); }
   });
   name.addEventListener('blur', () => finish(true), { once: true });
 }
@@ -313,7 +313,11 @@ async function newNode(type, parentId, afterId) {
   select(n.id);
   sync.soon();
   if (type === 'folder') { const t = await ask('폴더 이름', '새 폴더'); if (t) { await store.rename(n.id, t); refreshTitle(); } }
-  else setTimeout(() => { $('#title').focus(); $('#title').select(); }, 50);
+  else setTimeout(() => {
+    const row = document.querySelector(`#tree .row[data-id="${CSS.escape(n.id)}"]`);
+    if (row && row.offsetParent) startRename(row, n.id, { thenEditor: true });
+    else if ($('#title').offsetParent) { $('#title').focus(); $('#title').select(); }
+  }, 60);
 }
 
 function insertionPoint() {
@@ -448,7 +452,7 @@ function makeCmSeg(node) {
   const host = el('div', { class: 'cm-host loading' });
   const seg = { id: node.id, el: host, timer: null, loaded: false, pending: false, single: true, view: null };
   const listener = EditorView.updateListener.of(u => {
-    if (u.docChanged && seg.loaded && !seg.settingValue) { seg.pending = true; schedule(seg); }
+    if (u.docChanged && seg.loaded && !seg.settingValue) { seg.pending = true; schedule(seg); if (seg === ui.focused || ui.segs.length === 1) updateCounts(); }
     if (u.focusChanged) { if (u.view.hasFocus) { ui.focused = seg; updateCounts(); } else flush(seg); }
   });
   const repeatKeys = EditorView.domEventHandlers({
@@ -597,8 +601,9 @@ $('#title').addEventListener('keydown', e => {
 
 let countTimer = null;
 function updateCounts() {
-  clearTimeout(countTimer);
+  if (countTimer) return; // 치는 동안에도 0.25초마다 갱신 (멈출 때까지 미루지 않음)
   countTimer = setTimeout(() => {
+    countTimer = null;
     const seg = ui.focused || (ui.segs.length === 1 ? ui.segs[0] : null);
     if (seg && seg.loaded) {
       const c = countChars(seg.get());
@@ -637,7 +642,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.49';
+const APP_VERSION = '1.0.50';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1122,6 +1127,22 @@ addEventListener('pagehide', () => flushAll());
 /* ───────────── 맥 단축키 ─────────────
    글자 편집(⌘C ⌘X ⌘V ⌘A ⌘Z ⇧⌘Z, ⌥/⌘+화살표, ⌘⌫, ⌥⌫, ⌃A ⌃E ⌃K)은 편집기가 맥 방식 그대로 처리.
    여기서는 앱 단축키를 처리. 한글 입력 상태에서도 되도록 e.key 대신 e.code(실제 키 위치)로 판단. */
+// 사이드바에서 지운 항목을 ⌘Z로 되돌릴 수 있게 기억 (이 화면에서만)
+const trashUndo = [];
+function trashSelected() {
+  const id = ui.selected; if (!id || id === TRASH || !store.get(id) || store.get(id).deleted) return;
+  const rows = visibleRows(); const i = rows.findIndex(r => r.dataset.id === id);
+  const next = rows[i + 1]?.dataset.id || rows[i - 1]?.dataset.id || null;
+  flushAll().then(async () => {
+    await store.remove(id); trashUndo.push(id);
+    select(next && !store.get(next)?.deleted ? next : null, { focusEditor: false }); $('#tree').focus({ preventScroll: true }); sync.soon();
+  });
+}
+async function undoTrash() {
+  const id = trashUndo.pop(); if (!id || !store.get(id)?.deleted) return;
+  await store.restore(id);
+  select(id, { focusEditor: false }); $('#tree').focus({ preventScroll: true }); sync.soon();
+}
 const visibleRows = () => [...document.querySelectorAll('#tree .row[data-id]')].filter(r => r.dataset.id !== TRASH && !r.dataset.trash);
 function moveSelection(dir) {
   const rows = visibleRows(); if (!rows.length) return;
@@ -1173,7 +1194,8 @@ addEventListener('keydown', e => {
       case 'Minus': e.preventDefault(); setFontSize(Number(localStorage.getItem('writer.fontSize') || 18) - 1); return; // ⌘- 글자 작게
       case 'Digit0': e.preventDefault(); setFontSize(18); return;                            // ⌘0 기본 크기
       case 'KeyF': if (!typing) { const seg = ui.segs[0]; if (seg?.view) { e.preventDefault(); seg.view.focus(); openSearchPanel(seg.view); } } return; // ⌘F 찾기
-      case 'Backspace': if (inTree && ui.selected) { e.preventDefault(); const id = ui.selected; flushAll().then(async () => { await store.remove(id); select(null, { focusEditor: false }); $('#tree').focus(); sync.soon(); }); } return; // ⌘⌫ 휴지통으로
+      case 'Backspace': if (inTree && ui.selected) { e.preventDefault(); trashSelected(); } return; // ⌘⌫ 휴지통으로
+      case 'KeyZ': if (inTree && !e.shiftKey && trashUndo.length) { e.preventDefault(); undoTrash(); } return; // ⌘Z 방금 지운 것 되돌리기
       case 'ArrowUp': if (inTree) { e.preventDefault(); moveSelection(-1e9); } return;
       case 'ArrowDown': if (inTree) { e.preventDefault(); moveSelection(1e9); } return;
     }
@@ -1181,7 +1203,8 @@ addEventListener('keydown', e => {
   if (mod && e.altKey && e.code === 'KeyS') { e.preventDefault(); toggleSidebar(); return; } // ⌥⌘S 사이드바
   if (e.key === 'Escape' && !$('#menu').hidden) { closeMenu(); return; }
   if (inTree && !mod) {
-    if (e.key === 'ArrowUp') { e.preventDefault(); moveSelection(-1); }
+    if ((e.key === 'Backspace' || e.key === 'Delete') && ui.selected) { e.preventDefault(); trashSelected(); }   // ⌫ 휴지통으로
+    else if (e.key === 'ArrowUp') { e.preventDefault(); moveSelection(-1); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); moveSelection(1); }
     else if (e.key === 'ArrowRight') { const n = store.get(ui.selected); if (n?.type === 'folder') { e.preventDefault(); toggle(n.id, true); } }
     else if (e.key === 'ArrowLeft') { const n = store.get(ui.selected); if (n) { e.preventDefault(); if (n.type === 'folder' && ui.expanded.has(n.id)) toggle(n.id, false); else if (n.parentId) select(n.parentId, { focusEditor: false }); } }

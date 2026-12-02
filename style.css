@@ -189,7 +189,8 @@ body { background: transparent !important; }
 .chat-input-row { display: flex; align-items: flex-end; gap: 6px; padding: 6px 8px 8px; }
 #chat-input { flex: 1; resize: none; font: inherit; font-size: 15px; line-height: 1.45; padding: 8px 10px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--bg); color: var(--text); outline: none; max-height: 140px; }
-#chat-send { flex: none; color: var(--accent); }
+#chat-send { flex: none; color: var(--muted); }
+#chat-send:hover { color: var(--text); }
 #chat-send.busy { color: var(--bad); }
 
 /* 같은 일을 하는 버튼은 한 곳에만: 사이드바가 보이면 아래 바의 설정과 '기기에만 저장' 칩은 숨김 (계정 줄에 있음) */
