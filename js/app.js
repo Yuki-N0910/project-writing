@@ -451,6 +451,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
+const APP_VERSION = 9;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
   const chip = $('#sync-chip');
@@ -511,7 +512,7 @@ async function openSettings() {
       ),
       el('p', { text: persisted ? '이 기기 저장공간: 보호됨 (브라우저가 임의로 지우지 않음)' : '이 기기 저장공간: 보호 안 됨. 홈 화면에 추가해서 쓰면 더 안전해요.' }),
     ),
-    el('div', { class: 'btns' }, el('button', { type: 'button', text: '닫기', onclick: () => done() })),
+    el('div', { class: 'btns' }, el('p', { text: `앱 버전 ${APP_VERSION}`, style: 'margin-right:auto;align-self:center' }), el('button', { type: 'button', text: '닫기', onclick: () => done() })),
   ]);
 }
 $('#btn-settings').onclick = openSettings;
@@ -603,7 +604,10 @@ window.visualViewport?.addEventListener('resize', () => {
 });
 
 // 앱을 닫거나 다른 앱으로 넘어갈 때 바로 저장
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { flushAll(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushAll();
+  else navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
+});
 addEventListener('pagehide', () => flushAll());
 addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); flushAll().then(() => sync.run()); }
@@ -633,7 +637,16 @@ async function start() {
   await sync.run();
   if (!store.all().length) { await makeSample(); renderTree(); openEditor(); }
   if (narrow() && !ui.selected) document.body.classList.add('side-open');
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+    // 새 버전이 설치되면 한 번 새로고침해서 바로 적용 (입력 중인 내용은 먼저 저장)
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', async () => {
+      if (!hadController || reloaded) return;
+      reloaded = true; await flushAll(); location.reload();
+    });
+  }
 }
 start();
 
