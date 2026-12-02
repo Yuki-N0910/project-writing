@@ -559,7 +559,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.26';
+const APP_VERSION = '1.0.27';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -809,14 +809,17 @@ const repo = (() => {
   return m && name ? `${m[1]}/${name}` : null;
 })();
 const fmtElapsed = s => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
-let deployStart = null, deployTick = null, deployTimer = null, wasDeploying = false;
+let deployStart = null, deployTick = null, deployTimer = null, wasDeploying = false, deployEtag = null, deployLast = null;
 async function checkDeploy() {
   clearTimeout(deployTimer);
   if (!repo || document.visibilityState !== 'visible' || !navigator.onLine) { deployTimer = setTimeout(checkDeploy, 90_000); return; }
   let active = null;
   try {
-    const r = await fetch(`https://api.github.com/repos/${repo}/actions/runs?per_page=5`, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } });
-    if (r.ok) active = (await r.json()).workflow_runs?.find(w => ['queued', 'in_progress', 'waiting', 'requested', 'pending'].includes(w.status)) || null;
+    // ETag로 '바뀐 게 없음(304)' 응답을 받으면 GitHub 요청 한도에서 빠지지 않아서 자주 확인해도 됨
+    const r = await fetch(`https://api.github.com/repos/${repo}/actions/runs?per_page=5`, { cache: 'no-store',
+      headers: deployEtag ? { 'If-None-Match': deployEtag } : {} });
+    if (r.status === 304) active = deployLast;
+    else if (r.ok) { deployEtag = r.headers.get('ETag'); deployLast = (await r.json()).workflow_runs?.find(w => ['queued', 'in_progress', 'waiting', 'requested', 'pending'].includes(w.status)) || null; active = deployLast; }
   } catch {}
   const el2 = $('#deploy');
   if (active) {
@@ -825,11 +828,11 @@ async function checkDeploy() {
     const tick = () => { el2.textContent = `Update app... (${fmtElapsed(Math.max(0, Math.round((Date.now() - deployStart) / 1000)))})`; };
     tick(); el2.hidden = false;
     clearInterval(deployTick); deployTick = setInterval(tick, 1000);
-    deployTimer = setTimeout(checkDeploy, 15_000);
+    deployTimer = setTimeout(checkDeploy, 10_000);
   } else {
     clearInterval(deployTick); el2.hidden = true;
     if (wasDeploying) { wasDeploying = false; navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); }
-    deployTimer = setTimeout(checkDeploy, 90_000);
+    deployTimer = setTimeout(checkDeploy, 20_000);
   }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkDeploy(); });
