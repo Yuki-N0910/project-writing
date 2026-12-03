@@ -1,5 +1,5 @@
 import { store, countChars, deviceName } from './store.js';
-import { sync } from './sync.js';
+import { sync, merge3 } from './sync.js';
 import { drive, redirectUri } from './drive.js';
 import { initChat, chatPrefs, MODELS } from './chat.js';
 import { readScrivener } from './scriv.js';
@@ -471,7 +471,17 @@ function makeCmSeg(node) {
   attachMouseControl(seg.view);
   seg.view.contentDOM.setAttribute('contenteditable', 'false');
   seg.get = () => seg.view.state.doc.toString();
-  seg.set = v => { seg.settingValue = true; seg.view.setState(make(v)); seg.settingValue = false; };
+  seg.set = v => { seg.settingValue = true; seg.view.setState(make(v)); seg.settingValue = false; seg.saved = v; };
+  // 바뀐 부분만 바꿔 끼움: 커서·되돌리기 기록이 유지됨 (다른 기기에서 받은 내용을 넣을 때)
+  seg.replace = v => {
+    const cur = seg.get(); if (cur === v) return;
+    let a = 0; const max = Math.min(cur.length, v.length);
+    while (a < max && cur.charCodeAt(a) === v.charCodeAt(a)) a++;
+    let b = 0; while (b < max - a && cur.charCodeAt(cur.length - 1 - b) === v.charCodeAt(v.length - 1 - b)) b++;
+    seg.settingValue = true;
+    seg.view.dispatch({ changes: { from: a, to: cur.length - b, insert: v.slice(a, v.length - b) } });
+    seg.settingValue = false;
+  };
   seg.ready = () => { seg.view.contentDOM.setAttribute('contenteditable', 'true'); host.classList.remove('loading'); };
   seg.focus = () => seg.view.focus();
   seg.isComposing = () => seg.view.composing;
@@ -525,7 +535,9 @@ async function flush(seg) {
   if (!seg.loaded || !seg.pending) return;
   if (seg.isComposing()) { schedule(seg); return; }
   seg.pending = false;
-  await store.setText(seg.id, seg.get());
+  const text = seg.get();
+  await store.setText(seg.id, text);
+  seg.saved = text; // 마지막으로 기기에 저장한 글 (다른 기기 글과 합칠 때 기준)
   setSaveState('기기에 저장됨');
   updateCounts();
   sync.soon();
@@ -539,6 +551,7 @@ function select(id, { focusEditor = true } = {}) {
   id ? localStorage.setItem('writer.selected', id) : localStorage.removeItem('writer.selected');
   renderTreeSoon();
   openEditor();
+  if (id && store.get(id)?.type === 'doc') sync.checkOne(id); // 문서를 여는 순간 최신본 확인 시작
 }
 
 function openEditor() {
@@ -591,6 +604,8 @@ $('#title').addEventListener('change', async () => {
   refreshTitle(); sync.soon();
 });
 // 글을 쓰는 동안 아래 바 제목을 숨기고, 포인터를 움직이거나 누르면 다시 보임
+// 본문을 누르는 순간(키보드가 뜨기 전)부터 그 문서 최신본 확인을 시작
+$('#editor-wrap').addEventListener('pointerdown', () => { const seg = ui.segs[0]; if (seg?.id) sync.checkOne(seg.id); }, true);
 $('#editor-wrap').addEventListener('keydown', e => { if (!e.metaKey && !e.ctrlKey) document.body.classList.add('typing'); }, true);
 const showTitle = () => document.body.classList.remove('typing');
 document.addEventListener('pointermove', showTitle, { passive: true });
@@ -623,26 +638,33 @@ store.on(async (kind, id) => {
   if (kind !== 'remote') return;
   const seg = ui.segs.find(s => s.id === id);
   if (!seg) return;
-  if (seg.pending) {
-    // 내가 치던 중이면: 다른 기기 버전을 사본으로 남기고 내 것을 저장
+  // 한글 조합 중이면 조합이 끝난 뒤에 넣음
+  while (seg.isComposing?.()) await new Promise(r => setTimeout(r, 120));
+  if (seg.pending && seg.loaded) {
+    // 내가 치던 중이면: 마지막 저장본·내 것·받은 것을 세 갈래로 합쳐 그 자리에 넣음 (사본 없이)
     const remoteText = await store.getText(id);
-    if (remoteText !== seg.get()) {
+    const mine = seg.get();
+    const merged = remoteText === mine ? mine : seg.saved != null ? merge3(seg.saved, mine, remoteText) : null;
+    if (merged != null) { seg.replace(merged); seg.pending = true; await flush(seg); return; }
+    // 같은 곳을 서로 다르게 고쳐서 합칠 수 없을 때만: 받은 버전을 사본으로 남기고 내 것을 저장
+    if (remoteText !== mine) {
       const n = store.get(id);
       const copy = await store.create('doc', n.parentId, `${n.title} (다른 기기 버전)`, { afterId: id });
       await store.setText(copy.id, remoteText);
     }
     await flush(seg);
+  } else if (seg.loaded) {
+    // 안 치고 있으면: 바뀐 부분만 바꿔 끼움 (커서 위치 그대로)
+    const t = await store.getText(id);
+    if (seg.pending) { store.notify('remote', id); return; } // 그사이 치기 시작했으면 위의 합치기로
+    seg.replace(t); seg.saved = t; updateCounts();
   } else {
-    const pos = seg.getCursor();
-    const hadFocus = seg.el.contains(document.activeElement);
-    seg.loaded = false;
     await loadSeg(seg);
-    if (hadFocus) { seg.setCursor(pos); seg.focus(); }
   }
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.56';
+const APP_VERSION = '1.0.57';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {

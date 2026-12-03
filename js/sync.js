@@ -259,17 +259,22 @@ export const sync = {
   // 글을 쓰려고 커서를 대는 순간: 그 문서 하나만 드라이브 버전을 확인하고, 바뀌었으면 최신본을 받음.
   // 확인하는 사이 친 글자가 있으면 먼저 저장한 뒤 세 갈래 비교(마지막 동기화본·내 것·드라이브 것)로 합침.
   async checkOne(id) {
-    if (!localStorage.getItem('writer.clientId') || !drive.hasValidToken() || !navigator.onLine || running) return;
+    // 전체 동기화가 도는 중이어도 이 문서 하나는 따로 바로 확인 (기다리면 1~2초 늦어짐)
+    if (!localStorage.getItem('writer.clientId') || !drive.hasValidToken() || !navigator.onLine) return;
     const n = store.get(id);
     if (!n || n.type !== 'doc' || n.deleted || !n.remoteId) return;
     const now = Date.now();
     if (now - (checked.get(id) || 0) < 3000) return; // 같은 문서를 연달아 확인하지 않음
     checked.set(id, now);
     try {
+      // 작은 문서(약 3만 자 이하)는 버전 확인과 내용 받기를 동시에 보내 왕복을 한 번으로.
+      // 큰 문서는 데이터를 아끼려고 버전부터 확인하고, 바뀌었을 때만 받음.
+      const small = (n.chars || 0) < 30000;
+      const textP = small ? drive.download(n.remoteId).catch(() => null) : null;
       const f = await drive.getMeta(n.remoteId);
-      if (!f || f.trashed || f.version === n.remoteVersion || running) return;
-      const remoteText = await drive.download(n.remoteId);
-      if (running || f.version === n.remoteVersion) return;
+      if (!f || f.trashed || f.version === n.remoteVersion) return;
+      const remoteText = small ? await textP : await drive.download(n.remoteId);
+      if (remoteText == null || f.version === n.remoteVersion) return; // 그사이 전체 동기화가 이미 받았으면 끝
       if (this.beforeRun) await this.beforeRun(); // 확인하는 사이 친 글자를 먼저 저장
       const p = f.appProperties || {};
       const remoteTitle = f.name.replace(/\.txt$/, '');
@@ -342,4 +347,4 @@ export const sync = {
   },
 };
 
-export { countChars };
+export { countChars, merge3 };
