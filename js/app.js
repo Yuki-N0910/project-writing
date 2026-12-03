@@ -595,6 +595,7 @@ function openEditor() {
 function refreshTitle() {
   const n = store.get(ui.selected);
   $('#title').value = n && !n.deleted ? n.title : '';
+  $('#title-top').textContent = n && !n.deleted ? n.title : '';
   $('#doc-head').hidden = !n || n.deleted;
   $('#title').disabled = !n || n.deleted;
 }
@@ -610,6 +611,7 @@ $('#editor-wrap').addEventListener('keydown', e => { if (!e.metaKey && !e.ctrlKe
 const showTitle = () => document.body.classList.remove('typing');
 document.addEventListener('pointermove', showTitle, { passive: true });
 document.addEventListener('pointerdown', showTitle, { passive: true });
+$('#title').addEventListener('input', () => { $('#title-top').textContent = $('#title').value; });
 $('#title').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ui.segs[0]?.focus(); }
 });
@@ -664,7 +666,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.0.57';
+const APP_VERSION = '1.1.0';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -686,11 +688,40 @@ $('#sync-chip').onclick = async () => {
 };
 
 async function connectDrive(silent = false) {
-  const id = localStorage.getItem('writer.clientId');
+  const id = clientId();
   if (!id) return openSettings();
   await flushAll(); // 구글 화면으로 넘어가기 전에 쓰던 글 저장
   drive.connect(id, { silent });
 }
+
+/* ───────────── 로그인 유지 ─────────────
+   구글 토큰은 1시간짜리라, 앱을 열 때·앱으로 돌아올 때 만료됐으면 화면 없이 바로 다시 받아 옴(prompt=none).
+   구글 계정에 로그인돼 있으면 사용자 눈에는 잠깐 새로 고쳐지는 정도로만 보임. 쓰던 문서·위치는 그대로 돌려놓음. */
+const clientId = () => localStorage.getItem('writer.clientId') || DEFAULT_CLIENT_ID;
+const wasConnected = () => !!localStorage.getItem('writer.user');
+async function silentRelogin() {
+  if (!navigator.onLine || !wasConnected() || drive.hasValidToken()) return false;
+  const last = Number(sessionStorage.getItem('writer.silentAt') || 0);
+  if (Date.now() - last < 120_000) return false; // 방금 실패했으면 반복하지 않음
+  sessionStorage.setItem('writer.silentAt', String(Date.now()));
+  const seg = ui.segs[0];
+  try {
+    sessionStorage.setItem('writer.resume', JSON.stringify({ id: ui.selected, scroll: $('#editor-wrap').scrollTop,
+      cursor: seg?.loaded ? seg.getCursor() : null }));
+  } catch {}
+  await flushAll();
+  drive.connect(clientId(), { silent: true });
+  return true;
+}
+let lastInput = Date.now();
+['keydown', 'pointerdown'].forEach(t => document.addEventListener(t, () => (lastInput = Date.now()), true));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !drive.hasValidToken()) silentRelogin(); });
+// 오래 켜 두고 쓰는 중에 만료되면: 20초 이상 손을 안 댔을 때만 조용히 다시 받음
+setInterval(() => {
+  if (document.visibilityState !== 'visible' || drive.hasValidToken() || $('#modal').open) return;
+  if (Date.now() - lastInput < 20_000 || ui.segs.some(s => s.isComposing?.())) return;
+  silentRelogin();
+}, 30_000);
 
 /* ───────────── 설정 ───────────── */
 // 설정 제목 옆 동기화 상태 글자 ('동기화됨 오후 11:41'), ver와 같은 크기
@@ -699,89 +730,70 @@ function syncLabel() {
   return el('span', { class: 'sync-label ' + s.state, text: LABEL[s.state] + (s.state === 'synced' && s.detail ? ' ' + s.detail : '') });
 }
 async function openSettings() {
-  const persisted = navigator.storage?.persisted ? await navigator.storage.persisted() : false;
-  const cid = el('input', { type: 'text', value: localStorage.getItem('writer.clientId') || '', placeholder: '…apps.googleusercontent.com' });
   const size = el('input', { type: 'range', min: '14', max: '28', value: localStorage.getItem('writer.fontSize') || '18' });
   const widthRange = el('input', { type: 'range', min: String(MEASURE_MIN), max: String(MEASURE_MAX), step: '10', value: String(measure()) });
-  const widthLabel = el('span', { text: `본문 폭 (${measure()}px) · 이 기기에만 저장` });
-  widthRange.oninput = () => { setMeasure(Number(widthRange.value)); widthLabel.textContent = `본문 폭 (${widthRange.value}px) · 이 기기에만 저장`; };
-  const sizeLabel = el('span', { text: `글자 크기 (${size.value}px)` });
-  size.oninput = () => { applyPrefs({ fontSize: size.value }); sizeLabel.textContent = `글자 크기 (${size.value}px)`; };
+  const val = t => el('span', { class: 'val', text: t });
+  const widthVal = val(`${measure()}px`), sizeVal = val(`${size.value}px`);
+  widthRange.oninput = () => { setMeasure(Number(widthRange.value)); widthVal.textContent = `${widthRange.value}px`; };
+  size.oninput = () => { applyPrefs({ fontSize: size.value }); sizeVal.textContent = `${size.value}px`; };
   const lh = el('select', {}, ['1.6', '1.85', '2.1', '2.4'].map(v => { const o = el('option', { value: v, text: v }); if (v === (localStorage.getItem('writer.lineHeight') || '1.85')) o.selected = true; return o; }));
   lh.onchange = () => applyPrefs({ lineHeight: lh.value });
-  const devName = el('input', { type: 'text', value: deviceName(), placeholder: 'iPad Pro' });
-  devName.oninput = () => { const v = devName.value.trim(); v ? localStorage.setItem('writer.deviceName', v) : localStorage.removeItem('writer.deviceName'); };
-  const ghTok = el('input', { type: 'password', value: localStorage.getItem('writer.ghToken') || '', placeholder: 'github_pat_…', autocomplete: 'off' });
-  // 입력하는 즉시 저장 (아이패드는 바깥을 눌러 닫을 때 change가 안 오는 경우가 있음)
-  ghTok.oninput = () => { const v = ghTok.value.trim(); v ? (localStorage.setItem('writer.ghToken', v), localStorage.removeItem('writer.cleared.writer.ghToken')) : (localStorage.removeItem('writer.ghToken'), localStorage.setItem('writer.cleared.writer.ghToken', '1'));
-    localStorage.setItem('writer.settingsPending', '1'); sync.soon(1500); };
-  ghTok.onchange = () => { deployEtag = null; deployTokenBad = false; checkDeploy(); };
-  const apiKey = el('input', { type: 'password', value: chatPrefs.key(), placeholder: 'sk-ant-…', autocomplete: 'off' });
-  apiKey.oninput = () => { const v = apiKey.value.trim(); chatPrefs.setKey(v); v ? localStorage.removeItem('writer.cleared.writer.apiKey') : localStorage.setItem('writer.cleared.writer.apiKey', '1'); localStorage.setItem('writer.settingsPending', '1'); sync.soon(1500); chat?.render(); };
   const model = el('select', {}, MODELS.map(([v, label]) => { const o = el('option', { value: v, text: label }); if (v === chatPrefs.model()) o.selected = true; return o; }));
   model.onchange = () => chatPrefs.setModel(model.value);
+  // 입력칸: 치는 동안 기기에 바로 저장, 커서를 떼는 순간 드라이브에도 올림
+  const field = (key, { type = 'text', placeholder = '', shared = false, onSave } = {}) => {
+    const i = el('input', { type, value: localStorage.getItem(key) || '', placeholder, autocomplete: 'off', spellcheck: 'false' });
+    i.oninput = () => {
+      const v = i.value.trim();
+      if (v) { localStorage.setItem(key, v); localStorage.removeItem('writer.cleared.' + key); }
+      else { localStorage.removeItem(key); if (shared) localStorage.setItem('writer.cleared.' + key, '1'); }
+      if (shared) localStorage.setItem('writer.settingsPending', '1');
+      onSave?.(v);
+    };
+    i.onblur = () => { if (shared) sync.soon(100); };
+    return i;
+  };
+  const devName = field('writer.deviceName', { placeholder: 'iPad Pro' });
+  devName.value = deviceName();
+  const row = (label, ctl, extra) => el('label', { class: 'row-set' }, el('span', { class: 'lbl' }, label, extra || null), ctl);
+  const connected = drive.hasValidToken();
   await modal(done => [
     el('div', { class: 'modal-head' }, el('h3', { text: '설정' }), syncLabel(), el('span', { class: 'ver', text: `ver ${APP_VERSION}` })),
+    connected ? null : el('div', { class: 'section' },
+      el('button', { type: 'button', class: 'primary wide', text: '구글 드라이브 연결', onclick: () => { done(); connectDrive(false); } })),
     el('div', { class: 'section' },
-      el('label', {}, '구글 드라이브 OAuth 클라이언트 ID', cid),
-      el('p', { text: `구글 콘솔에 넣을 주소: ${redirectUri()}` }),
-      el('label', {}, 'GitHub 읽기 토큰 (업데이트 표시용)', ghTok),
-      el('label', {}, '이 기기 이름 (이름이 겹칠 때 "by 이름"으로 표시)', devName),
-      el('p', { text: deployTokenBad ? '토큰이 맞지 않거나 만료됐어요. 새로 발급해서 넣어주세요.'
-        : '넣으면 배포 확인 한도가 시간당 60회(같은 와이파이 합산)에서 5,000회(계정 기준)로 늘어나요. 드라이브의 "앱 설정.json"에도 저장돼서, 다른 기기에서 같은 계정으로 연결하면 자동으로 들어가요.' }),
-      el('p', { text: drive.hasValidToken() ? '드라이브에 연결되어 있어요. 원고는 드라이브에서 사이드바 맨 위 이름과 같은 폴더에 .txt 파일로 저장돼요.' : '연결하면 원고가 드라이브에서 사이드바 맨 위 이름과 같은 폴더에 .txt 파일로 저장돼요. 이 앱이 만든 파일만 접근해요.' }),
-      el('div', { class: 'btns' },
-        drive.hasValidToken() ? el('button', { type: 'button', text: '연결 해제', onclick: () => { drive.disconnect(); localStorage.removeItem('writer.user'); renderAccount(); sync.run(); done(); } }) : null,
-        el('button', { type: 'button', class: 'primary', text: drive.hasValidToken() ? '저장 후 지금 동기화' : '저장 후 연결', onclick: async () => {
-          const v = cid.value.trim();
-          v ? localStorage.setItem('writer.clientId', v) : localStorage.removeItem('writer.clientId');
-          done();
-          if (v) drive.hasValidToken() ? (await flushAll(), sync.run()) : connectDrive(false);
-          else sync.run();
-        } })),
+      el('h4', { text: '화면' }),
+      el('div', { class: 'seg-row' }, themeButtons()),
+      row('글자 크기', size, sizeVal),
+      row('본문 폭', widthRange, widthVal),
+      row('줄 간격', lh),
     ),
     el('div', { class: 'section' },
-      el('label', {}, 'Claude 대화용 Anthropic API 키', apiKey),
-      el('label', {}, '모델', model),
-      el('p', { text: 'console.anthropic.com에서 발급한 키를 넣으세요. Claude 구독(Max)과 별도로 사용한 만큼 요금이 나가요. 키는 이 기기에만 저장돼요.' }),
+      el('h4', { text: '앱 아이콘' }),
+      iconPicker(),
     ),
     el('div', { class: 'section' },
-      el('label', {}, '앱 아이콘', iconPicker()),
-      el('p', { text: '고른 아이콘은 드라이브에도 저장돼서, 다른 기기에서 같은 계정으로 연결하면 같은 아이콘이 돼요. 홈 화면 아이콘은 연결한 다음에 홈 화면에 추가해야 반영돼요.' }),
+      el('h4', { text: '기기' }),
+      row('이 기기 이름', devName),
+      row('AI 모델', model),
     ),
     el('div', { class: 'section' },
-      el('label', {}, '테마', themeButtons()),
-      el('label', {}, sizeLabel, size),
-      el('label', {}, widthLabel, widthRange),
-      el('label', {}, '줄 간격', lh),
-    ),
-    el('div', { class: 'section' },
-      el('label', {}, '화면 수치 (아래 바 위치 맞추기용)'),
-      el('pre', { class: 'diag', text: screenDiag() }),
-    ),
-    el('div', { class: 'section' },
-      el('label', {}, '단축키'),
-      el('div', { class: 'keys' }, ...[
-        ['⌘N', '새 문서 (폴더를 고른 상태면 그 안에)'], ['⇧⌘N', '새 폴더'], ['⌘S', '저장·동기화'], ['⌘F', '찾기·바꾸기 (⌘G 다음, ⇧⌘G 이전)'],
-        ['⌘[ / ⌘]', '이전 / 다음 문서'], ['⌘\\ 또는 ⌥⌘S', '사이드바 보이기·숨기기'], ['⌘+ / ⌘- / ⌘0', '글자 크게 / 작게 / 기본'], ['⌘J', 'Claude에게 질문'], ['⌘,', '설정'],
-        ['목록에서 ↑↓ ←→', '이동 · 폴더 열고 닫기'], ['목록에서 ↩', '이름 바꾸기'], ['목록에서 ⌘⌫', '휴지통으로'], ['목록에서 Tab', '편집기로'],
-        ['⌘C ⌘X ⌘V ⌘A ⌘Z ⇧⌘Z', '복사 · 잘라내기 · 붙여넣기 · 전체 선택 · 실행 취소 · 다시 실행'], ['⌥←→ / ⌘←→ / ⌘↑↓', '단어 / 줄 끝 / 문서 끝으로 (⇧ 누르면 선택)'], ['⌘⌫ / ⌥⌫', '줄 앞까지 / 단어 지우기'],
-      ].map(([k, d]) => el('div', { class: 'key-row' }, el('kbd', { text: k }), el('span', { text: d })))),
-    ),
-    el('div', { class: 'section' },
-      el('p', { text: '백업: 앱이나 드라이브에 문제가 생겨도 원고를 살릴 수 있게 가끔 내려받아 두세요.' }),
-      el('div', { class: 'btns' },
-        el('button', { type: 'button', text: '전체 텍스트(.txt)', onclick: async () => download(`원고 전체 ${today()}.txt`, await store.exportPlainText(null), 'text/plain') }),
+      el('h4', { text: '백업' }),
+      el('div', { class: 'act-list' },
+        el('button', { type: 'button', text: '전체 텍스트 내보내기', onclick: async () => download(`원고 전체 ${today()}.txt`, await store.exportPlainText(null), 'text/plain') }),
         el('button', { type: 'button', text: '백업 파일 받기', onclick: async () => { await flushAll(); download(`글쓰기 백업 ${today()}.json`, JSON.stringify(await store.exportBackup()), 'application/json'); } }),
-        el('button', { type: 'button', text: '백업에서 가져오기', onclick: () => { done(); $('#file-import').click(); } }),
-      ),
-      el('p', { text: '스크리브너 가져오기: 스크리브너의 백업 파일(.zip)이나 .scriv를 압축한 zip을 고르세요. 맥에서는 .scriv 폴더를 그대로 골라도 돼요. 글은 일반 텍스트로 들어와요(서식 제외).' }),
-      el('div', { class: 'btns' },
-        el('button', { type: 'button', text: 'zip에서 가져오기', onclick: () => { done(); $('#scriv-file').click(); } }),
+        el('button', { type: 'button', text: '백업 파일에서 가져오기', onclick: () => { done(); $('#file-import').click(); } }),
+        el('button', { type: 'button', text: 'Scrivener에서 가져오기 (.zip)', onclick: () => { done(); $('#scriv-file').click(); } }),
         /iPad|iPhone|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 ? null
-          : el('button', { type: 'button', text: '.scriv 폴더에서 가져오기', onclick: () => { done(); $('#scriv-dir').click(); } }),
+          : el('button', { type: 'button', text: 'Scrivener에서 가져오기 (.scriv 폴더)', onclick: () => { done(); $('#scriv-dir').click(); } }),
       ),
-      el('p', { text: persisted ? '이 기기 저장공간: 보호됨 (브라우저가 임의로 지우지 않음)' : '이 기기 저장공간: 보호 안 됨. 홈 화면에 추가해서 쓰면 더 안전해요.' }),
+    ),
+    // 키와 토큰: 드라이브 '앱 설정.json'으로 자동으로 들어오니 평소엔 접어 둠
+    el('details', { class: 'section keys-fold' },
+      el('summary', {}, el('span', { text: '연결 키' }), deployTokenBad ? el('span', { class: 'warn-dot', title: 'GitHub 토큰이 맞지 않아요' }) : null),
+      row('구글 OAuth 클라이언트 ID', field('writer.clientId', { placeholder: '…apps.googleusercontent.com' })),
+      row('GitHub 읽기 토큰', field('writer.ghToken', { type: 'password', placeholder: 'github_pat_…', shared: true, onSave: () => { deployEtag = null; deployTokenBad = false; } })),
+      row('Anthropic API 키', field('writer.apiKey', { type: 'password', placeholder: 'sk-ant-…', shared: true, onSave: () => chat?.render() })),
     ),
   ]);
 }
@@ -848,8 +860,7 @@ function drawPresetIcon([, bg, page, line], size = 180) {
 }
 function currentIcon(size = 180) {
   const custom = localStorage.getItem('writer.iconCustom');
-  const id = localStorage.getItem('writer.icon') || 'graphite';
-  if (id === 'custom' && custom) return custom;
+  if (custom) return custom; // 사용자가 넣은 아이콘이 기본
   return drawPresetIcon(ICON_PRESETS.find(p => p[0] === id) || ICON_PRESETS[0], size);
 }
 // 아이콘을 바꾸면 드라이브에도 올림 (기본 아이콘도 '기본으로 되돌림'을 다른 기기에 알리려고 올림)
@@ -861,8 +872,7 @@ function iconChanged() {
 }
 let manifestUrl = null;
 function applyIcon() {
-  const id = localStorage.getItem('writer.icon') || 'graphite';
-  if (id === 'graphite') { document.querySelector('link[rel=apple-touch-icon]').href = 'icon-180.png'; document.querySelector('link[rel=icon]').href = 'icon.svg'; document.querySelector('link[rel=manifest]').href = 'manifest.webmanifest'; return; }
+  if (!localStorage.getItem('writer.iconCustom')) { document.querySelector('link[rel=apple-touch-icon]').href = 'icon-180.png'; document.querySelector('link[rel=icon]').href = 'icon.svg'; document.querySelector('link[rel=manifest]').href = 'manifest.webmanifest'; return; }
   const url = currentIcon();
   document.querySelector('link[rel=apple-touch-icon]').href = url;
   document.querySelector('link[rel=icon]').href = url;
@@ -873,20 +883,14 @@ function applyIcon() {
   manifestUrl = URL.createObjectURL(new Blob([JSON.stringify(m)], { type: 'application/manifest+json' }));
   document.querySelector('link[rel=manifest]').href = manifestUrl;
 }
+// 아이콘은 사용자가 넣은 것 하나만 보여줌. 누르면 사진에서 바꾸기
 function iconPicker() {
-  const cur = localStorage.getItem('writer.icon') || 'graphite';
-  const box = el('div', { class: 'icon-grid' });
-  const pick = (id, btn) => { localStorage.setItem('writer.icon', id); box.querySelectorAll('.icon-opt').forEach(b => b.classList.toggle('on', b === btn)); iconChanged(); };
-  ICON_PRESETS.forEach(p => {
-    const b = el('button', { type: 'button', class: 'icon-opt' + (p[0] === cur ? ' on' : ''), 'aria-label': `${p[0]} 아이콘` }, el('img', { src: drawPresetIcon(p, 96), alt: '' }));
-    b.onclick = () => pick(p[0], b); box.append(b);
-  });
   const custom = localStorage.getItem('writer.iconCustom');
-  const cb = el('button', { type: 'button', class: 'icon-opt add' + (cur === 'custom' ? ' on' : ''), 'aria-label': '사진에서 고르기' });
-  if (custom) cb.append(el('img', { src: custom, alt: '' })); else cb.innerHTML = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 5v10M5 10h10"/></svg>';
-  cb.onclick = () => { if (custom && cur !== 'custom') return pick('custom', cb); $('#icon-file').click(); };
-  box.append(cb);
-  return box;
+  const b = el('button', { type: 'button', class: 'icon-opt' + (custom ? ' on' : ' add'), 'aria-label': custom ? '앱 아이콘 바꾸기' : '앱 아이콘 고르기' });
+  if (custom) b.append(el('img', { src: custom, alt: '' }));
+  else b.innerHTML = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 5v10M5 10h10"/></svg>';
+  b.onclick = () => $('#icon-file').click();
+  return el('div', { class: 'icon-grid' }, b);
 }
 $('#icon-file').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -1184,21 +1188,6 @@ document.addEventListener('pointerdown', e => {
   const v = ui.segs[0]?.view;
   if (v && searchPanelOpen(v.state) && !e.target.closest('.cm-panels')) closeSearchPanel(v);
 }, true);
-// 실제 기기 화면 수치: 아이패드에서 아래 바 위치를 정확히 맞추려고 보여줌
-function screenDiag() {
-  const probe = document.createElement('div');
-  probe.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
-  document.body.append(probe); const cs = getComputedStyle(probe);
-  const safe = ['Top', 'Right', 'Bottom', 'Left'].map(k => parseFloat(cs['padding' + k]) || 0); probe.remove();
-  const r = e => document.querySelector(e)?.getBoundingClientRect();
-  const app = r('#app'), bar = r('#bottombar'), foot = r('.side-foot');
-  return [
-    `모드: ${matchMedia('(display-mode: standalone)').matches ? '홈 화면 앱' : '브라우저'} · 방향 ${innerWidth > innerHeight ? '가로' : '세로'} · 배율 ${devicePixelRatio}`,
-    `screen ${screen.width}×${screen.height} · window ${innerWidth}×${innerHeight} · visual ${Math.round(visualViewport?.width || 0)}×${Math.round(visualViewport?.height || 0)}`,
-    `안전 영역 위 ${safe[0]} · 아래 ${safe[2]} · 왼 ${safe[3]} · 오 ${safe[1]}`,
-    `앱 ${Math.round(app?.top)}~${Math.round(app?.bottom)} · 아래 바 ${Math.round(bar?.top)}~${Math.round(bar?.bottom)} · 사이드 아래 ${Math.round(foot?.top)}~${Math.round(foot?.bottom)}`,
-  ].join('\n');
-}
 function setFontSize(v) { v = Math.max(14, Math.min(28, v)); applyPrefs({ fontSize: String(v) }); }
 addEventListener('keydown', e => {
   const mod = e.metaKey || e.ctrlKey;
@@ -1237,8 +1226,48 @@ addEventListener('keydown', e => {
   }
 }, true);
 
+/* ───────────── ⌘ 길게 누르기: 단축키 창 (아이패드의 단축키 보기와 같은 방식) ─────────────
+   하드웨어 키보드의 ⌘만 0.7초 누르고 있으면 가운데에 뜨고, 손을 떼거나 다른 키를 누르면 바로 사라짐. */
+const KEY_GROUPS = [
+  ['문서', [['새 문서', '⌘N'], ['새 폴더', '⇧⌘N'], ['저장·동기화', '⌘S'], ['이전 문서', '⌘['], ['다음 문서', '⌘]']]],
+  ['편집', [['찾기·바꾸기', '⌘F'], ['다음 찾기', '⌘G'], ['이전 찾기', '⇧⌘G'], ['실행 취소', '⌘Z'], ['다시 실행', '⇧⌘Z']]],
+  ['보기', [['사이드바', '⌘\\'], ['글자 크게', '⌘+'], ['글자 작게', '⌘−'], ['글자 기본', '⌘0']]],
+  ['목록에서', [['이름 바꾸기', '↩'], ['휴지통으로', '⌫'], ['방금 지운 것 되돌리기', '⌘Z'], ['본문으로', '⇥']]],
+  ['앱', [['AI에게 질문', '⌘J'], ['설정', '⌘,']]],
+];
+const keysHud = (() => {
+  let node = null, timer = null;
+  const build = () => {
+    node = el('div', { id: 'keys-hud', role: 'dialog', 'aria-label': '키보드 단축키' },
+      el('div', { class: 'hud-title', text: 'Writing something' }),
+      el('div', { class: 'hud-cols' }, ...KEY_GROUPS.map(([g, items]) => el('section', {},
+        el('h5', { text: g }),
+        ...items.map(([name, key]) => el('div', { class: 'hud-row' }, el('span', { text: name }), el('kbd', { text: key }))))),
+      ));
+    document.body.append(node);
+  };
+  const show = () => { if (!node) build(); node.classList.add('on'); };
+  const hide = () => { clearTimeout(timer); timer = null; node?.classList.remove('on'); };
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Meta' && !e.repeat && !e.shiftKey && !e.altKey && !e.ctrlKey) { clearTimeout(timer); timer = setTimeout(show, 700); }
+    else if (e.key !== 'Meta') hide(); // ⌘와 함께 다른 키 = 단축키 실행 중이니 띄우지 않음
+  }, true);
+  window.addEventListener('keyup', e => { if (e.key === 'Meta' || !e.metaKey) hide(); }, true);
+  window.addEventListener('blur', hide);
+  document.addEventListener('visibilitychange', hide);
+  document.addEventListener('pointerdown', hide, true);
+  return { show, hide };
+})();
+
 async function start() {
   const back = drive.handleRedirect();
+  const silentBack = Date.now() - Number(sessionStorage.getItem('writer.silentAt') || 0) < 60_000;
+  // 앱을 새로 열었는데 토큰이 만료됐으면 화면을 그리기 전에 바로 다시 받음
+  if (!back && !drive.hasValidToken() && wasConnected() && navigator.onLine && !silentBack) {
+    sessionStorage.setItem('writer.silentAt', String(Date.now()));
+    drive.connect(clientId(), { silent: true });
+    return;
+  }
   applyTheme();
   applyIcon();
   applyPrefs();
@@ -1249,6 +1278,16 @@ async function start() {
   renderTree();
   openEditor();
   renderAccount(); refreshAccount(); checkDeploy();
+  // 조용히 다시 받고 돌아왔으면 쓰던 자리로
+  try {
+    const r = JSON.parse(sessionStorage.getItem('writer.resume') || 'null'); sessionStorage.removeItem('writer.resume');
+    if (r && r.id === ui.selected) {
+      const t0 = Date.now();
+      const tick = () => { const seg = ui.segs[0]; if (seg?.loaded) { if (r.cursor != null) seg.setCursor(r.cursor); $('#editor-wrap').scrollTop = r.scroll || 0; } else if (Date.now() - t0 < 3000) setTimeout(tick, 50); };
+      tick();
+    }
+  } catch {}
+  if (back?.error && silentBack) back.error = null; // 조용한 재로그인 실패: 창을 띄우지 않고 계정 줄의 '다시 로그인'으로 안내
   if (back?.error) {
     const why = { access_denied: '구글에서 허용을 누르지 않았어요.', state_mismatch: '로그인 확인값이 맞지 않아요. 다시 시도해 주세요.',
       interaction_required: '다시 로그인이 필요해요.', login_required: '다시 로그인이 필요해요.' }[back.error] || back.error;
