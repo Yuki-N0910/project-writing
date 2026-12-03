@@ -22,6 +22,8 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 const fmt = n => n.toLocaleString('ko-KR');
+// 아이폰: 화면 맨 위에 시스템 블러가 걸려서, 휴대폰 위쪽 띠(사이드바 버튼·제목)를 그 아래로 내림
+if (/iPhone|iPod/.test(navigator.userAgent)) document.documentElement.classList.add('iphone');
 const narrow = () => matchMedia('(max-width: 759px)').matches;
 const SVG = {
   chev: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>',
@@ -749,7 +751,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.1.2';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
