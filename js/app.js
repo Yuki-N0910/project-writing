@@ -751,7 +751,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.3';
+const APP_VERSION = '1.1.4';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -814,6 +814,22 @@ function syncLabel() {
   const s = sync.status();
   return el('span', { class: 'sync-label ' + s.state, text: LABEL[s.state] + (s.state === 'synced' && s.detail ? ' ' + s.detail : '') });
 }
+// 설정 공용 조각
+const ICON_SAVE = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v9M5.5 8 9 11.5 12.5 8M3 13v1.5c0 .6.4 1 1 1h10c.6 0 1-.4 1-1V13"/></svg>';
+const ICON_OPEN = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11.5v-9M5.5 6 9 2.5 12.5 6M3 13v1.5c0 .6.4 1 1 1h10c.6 0 1-.4 1-1V13"/></svg>';
+function actRow(label, icon, run) {
+  const b = el('button', { type: 'button', class: 'act' }, el('span', { text: label }));
+  b.append(svgEl(icon, 'act-ico')); b.onclick = run;
+  return b;
+}
+function segButtons(opts, cur, onPick) {
+  const box = el('div', { class: 'seg-btns', role: 'radiogroup' });
+  box.append(...opts.map(([v, label]) => el('button', { type: 'button', role: 'radio', class: v === cur ? 'on' : '', 'aria-checked': String(v === cur), text: label, onclick: e => {
+    box.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b === e.currentTarget); b.setAttribute('aria-checked', String(b === e.currentTarget)); });
+    onPick(v);
+  } })));
+  return box;
+}
 async function openSettings() {
   const size = el('input', { type: 'range', min: '14', max: '28', value: localStorage.getItem('writer.fontSize') || '18' });
   const widthRange = el('input', { type: 'range', min: String(MEASURE_MIN), max: String(MEASURE_MAX), step: '10', value: String(measure()) });
@@ -821,10 +837,9 @@ async function openSettings() {
   const widthVal = val(`${measure()}px`), sizeVal = val(`${size.value}px`);
   widthRange.oninput = () => { setMeasure(Number(widthRange.value)); widthVal.textContent = `${widthRange.value}px`; };
   size.oninput = () => { applyPrefs({ fontSize: size.value }); sizeVal.textContent = `${size.value}px`; };
-  const lh = el('select', {}, ['1.6', '1.85', '2.1', '2.4'].map(v => { const o = el('option', { value: v, text: v }); if (v === (localStorage.getItem('writer.lineHeight') || '1.85')) o.selected = true; return o; }));
-  lh.onchange = () => applyPrefs({ lineHeight: lh.value });
-  const model = el('select', {}, MODELS.map(([v, label]) => { const o = el('option', { value: v, text: label }); if (v === chatPrefs.model()) o.selected = true; return o; }));
-  model.onchange = () => chatPrefs.setModel(model.value);
+  // 선택 상자 대신 눌러 고르는 묶음 (아이폰·아이패드 사파리는 한 화면에 선택 상자가 여럿이면 값이 안 바뀌는 버그가 있음)
+  const lh = segButtons(['1.6', '1.85', '2.1', '2.4'].map(v => [v, v]), localStorage.getItem('writer.lineHeight') || '1.85', v => applyPrefs({ lineHeight: v }));
+  const model = segButtons(MODELS.map(([v, label]) => [v, label.replace(/\s*\(.*\)$/, '')]), chatPrefs.model(), v => chatPrefs.setModel(v));
   // 입력칸: 치는 동안 기기에 바로 저장, 커서를 떼는 순간 드라이브에도 올림
   const field = (key, { type = 'text', placeholder = '', shared = false, onSave } = {}) => {
     const i = el('input', { type, value: localStorage.getItem(key) || '', placeholder, autocomplete: 'off', spellcheck: 'false' });
@@ -840,7 +855,7 @@ async function openSettings() {
   };
   const devName = field('writer.deviceName', { placeholder: 'iPad Pro' });
   devName.value = deviceName();
-  const row = (label, ctl, extra) => el('label', { class: 'row-set' }, el('span', { class: 'lbl' }, label, extra || null), ctl);
+  const row = (label, ctl, extra) => el(ctl.tagName === 'INPUT' ? 'label' : 'div', { class: 'row-set' + (ctl.classList.contains('seg-btns') ? ' stack' : '') }, el('span', { class: 'lbl' }, label, extra || null), ctl);
   const connected = drive.hasValidToken();
   await modal(done => [
     el('div', { class: 'modal-head' }, el('h3', { text: '설정' }), syncLabel(), el('span', { class: 'ver', text: `ver ${APP_VERSION}` })),
@@ -864,14 +879,13 @@ async function openSettings() {
     ),
     el('div', { class: 'section' },
       el('h4', { text: '백업' }),
+      // 한 줄씩: 이름 왼쪽, 오른쪽엔 회색 선 아이콘(내려받기 / 올리기). 색 있는 버튼 없음
       el('div', { class: 'act-list' },
-        el('button', { type: 'button', text: '전체 텍스트 내보내기', onclick: async () => download(`원고 전체 ${today()}.txt`, await store.exportPlainText(null), 'text/plain') }),
-        el('div', { class: 'act-row' }, el('span', { text: '백업 파일' }),
-          el('button', { type: 'button', class: 'pill', text: '받기', onclick: async () => { await flushAll(); download(`글쓰기 백업 ${today()}.json`, JSON.stringify(await store.exportBackup()), 'application/json'); } }),
-          el('button', { type: 'button', class: 'pill', text: '가져오기', onclick: () => { done(); $('#file-import').click(); } })),
-        el('button', { type: 'button', text: 'Scrivener에서 가져오기 (.zip)', onclick: () => { done(); $('#scriv-file').click(); } }),
+        actRow('백업 파일 저장', ICON_SAVE, async () => { await flushAll(); download(`글쓰기 백업 ${today()}.json`, JSON.stringify(await store.exportBackup()), 'application/json'); }),
+        actRow('백업 파일 복원', ICON_OPEN, () => { done(); $('#file-import').click(); }),
+        actRow('Scrivener 가져오기', ICON_OPEN, () => { done(); $('#scriv-file').click(); }),
         /iPad|iPhone|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 ? null
-          : el('button', { type: 'button', text: 'Scrivener에서 가져오기 (.scriv 폴더)', onclick: () => { done(); $('#scriv-dir').click(); } }),
+          : actRow('Scrivener 폴더 가져오기', ICON_OPEN, () => { done(); $('#scriv-dir').click(); }),
       ),
     ),
     // 키와 토큰: 드라이브 '앱 설정.json'으로 자동으로 들어오니 평소엔 접어 둠

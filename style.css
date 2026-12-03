@@ -41,7 +41,7 @@ body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right
 #tree { flex: 1; overflow-y: auto; padding: 4px 6px 12px; -webkit-overflow-scrolling: touch; }
 .side-head { display: flex; align-items: center; gap: 0; padding: 32px 6px 4px 16px; }
 .side-label { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: text; }
-.side-label[contenteditable=true] { color: var(--text); background: var(--bg); outline: 1.5px solid var(--accent); border-radius: 4px; padding: 2px 6px; margin: -2px -6px; text-overflow: clip; }
+.side-label[contenteditable=true] { color: var(--text); background: var(--bg); outline: 1.5px solid var(--muted); border-radius: 4px; padding: 2px 6px; margin: -2px -6px; text-overflow: clip; }
 .mini { font-size: 13px; color: var(--muted); min-height: var(--tap); padding: 0 8px; white-space: nowrap; flex: none; }
 /* 클로드 앱처럼: 맨 아래 한 줄에 프로필 사진 + 이름 + 설정 */
 /* 사이드바 아래 줄과 본문 아래 바를 같은 높이로 맞춤 */
@@ -69,7 +69,6 @@ body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 @media (hover: hover) and (pointer: fine) { .row:hover { background: color-mix(in srgb, var(--sel) 60%, transparent); } }
 .row.selected { background: var(--sel); }
-.row.drop-into { outline: 2px solid var(--accent); outline-offset: -2px; }
 .row .caret { width: 20px; height: 20px; display: grid; place-items: center; color: var(--muted); flex: none; }
 .row .caret svg { width: 12px; height: 12px; transition: transform 150ms ease-out; }
 .row .caret.open svg { transform: rotate(90deg); }
@@ -80,7 +79,7 @@ body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right
 .row .cnt { color: var(--muted); font-size: 11px; flex: none; }
 .row .more { opacity: 0; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; color: var(--muted); }
 .row .more svg { width: 11px; height: 11px; } /* 점 세 개는 작게, 누르는 영역은 그대로 */
-.row .name[contenteditable=true] { background: var(--bg); outline: 1.5px solid var(--accent); border-radius: 4px; padding: 1px 4px; margin: -1px -4px; text-overflow: clip; cursor: text; user-select: text; -webkit-user-select: text; }
+.row .name[contenteditable=true] { background: var(--bg); outline: 1.5px solid var(--muted); border-radius: 4px; padding: 1px 4px; margin: -1px -4px; text-overflow: clip; cursor: text; user-select: text; -webkit-user-select: text; }
 @media (pointer: coarse) { .row .more { width: 40px; height: 40px; } }
 .row:hover .more, .row.selected .more { opacity: 1; }
 /* 터치 기기: 선택된 줄에만 ⋯ 표시 (모든 줄에 있으면 산만함) */
@@ -120,7 +119,7 @@ body.typing #title:not(:focus) { opacity: 0; pointer-events: none; }
 .seg { margin-bottom: 8px; }
 .seg + .seg { border-top: 1px dashed var(--line); padding-top: 18px; }
 .seg-title { font-size: 13px; color: var(--muted); margin-bottom: 10px; cursor: pointer; display: flex; gap: 8px; }
-.seg-folder { font-size: 13px; font-weight: 600; color: var(--accent); margin: 26px 0 6px; }
+.seg-folder { font-size: 13px; font-weight: 600; color: var(--muted); margin: 26px 0 6px; }
 .seg textarea.loading { opacity: .4; }
 
 #save-state { margin-left: auto; }
@@ -142,7 +141,7 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 #modal-form label { font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
 .btns { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .btns button { border: 1px solid var(--line); }
-.btns button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btns button.primary { background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; }
 .list { max-height: 45dvh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
 .list button { display: flex; width: 100%; text-align: left; border-radius: 0; padding: 9px 12px; gap: 8px; }
 .list .sub { color: var(--muted); font-size: 12px; margin-left: auto; }
@@ -165,9 +164,10 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 }
 @keyframes float-in { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { #sidebar, body.side-hidden #sidebar { transition-duration: 0s, 0s !important; } body.side-hidden .side-float { animation: none; } }
-.seg-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-.seg-btns button { border: 1px solid var(--line); padding: 8px 4px; font-size: 13px; }
-.seg-btns button.on { border-color: var(--accent); color: var(--accent); }
+.seg-btns { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--text) 7%, transparent); }
+.seg-btns button { border: 0; border-radius: 7px; min-height: 30px; padding: 0 4px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.seg-btns button.on { background: var(--bg); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 0 0 .5px color-mix(in srgb, var(--text) 10%, transparent); }
+.seg-btns button:active { transform: none; }
 body.side-hidden::before { background: var(--bg); }
 
 /* iPadOS 26에서 페이지가 못 덮는 맨 아래 띠는 html의 '단색' 배경색으로 칠해진다 (그라데이션이면 흰색이 됨).
@@ -178,7 +178,7 @@ body { background: transparent !important; }
 
 /* 대화창: 원고 목록 아래 절반 */
 #tree { flex: 1 1 auto; min-height: 0; outline: none; }
-#tree:focus-visible .row.selected, #tree:focus .row.selected { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); }
+/* 선택된 줄은 바탕색만. 파란 테두리 없음 */
 #chat { flex: none; height: var(--chat-h); min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .chat-head { display: flex; align-items: center; gap: 2px; padding: 4px 6px 0 4px; font-size: 13px; color: var(--muted); }
 
@@ -226,7 +226,7 @@ body { background: transparent !important; }
 
 /* ── 크기 조절 손잡이: 보이는 건 가는 선, 잡는 영역은 넓게 ── */
 .resizer { position: absolute; z-index: 6; touch-action: none; user-select: none; -webkit-user-select: none; }
-.resizer::after { content: ""; position: absolute; background: var(--accent); opacity: 0; transition: opacity 120ms ease-out; }
+.resizer::after { content: ""; position: absolute; background: var(--muted); opacity: 0; transition: opacity 120ms ease-out; }
 .resizer:hover::after, .resizer.dragging::after { opacity: .7; }
 .resizer.v { top: 0; bottom: 0; right: -8px; width: 16px; cursor: col-resize; }
 .resizer.v::after { top: 0; bottom: 0; left: 7px; width: 2px; }
@@ -302,7 +302,7 @@ html.no-select, html.no-select * { -webkit-user-select: none !important; user-se
 .measure-handle.left { left: max(0px, calc(50% - var(--measure) / 2 + 24px - 30px)); }
 .measure-handle.right { right: max(0px, calc(50% - var(--measure) / 2 + 24px - 30px)); }
 /* 잡는 영역은 글자 바깥쪽으로 치우치게(글자 클릭을 방해하지 않게), 선은 글자 가장자리 바로 바깥 */
-.measure-handle::after { content: ""; position: absolute; top: 0; bottom: 0; width: 2px; border-radius: 1px; background: var(--accent);
+.measure-handle::after { content: ""; position: absolute; top: 0; bottom: 0; width: 2px; border-radius: 1px; background: var(--muted);
   opacity: 0; transition: opacity 150ms ease-out; }
 .measure-handle.left::after { left: 24px; } .measure-handle.right::after { right: 24px; }
 body.measuring .measure-handle::after { opacity: .6; }
@@ -349,7 +349,7 @@ body.chat-folded #rz-chat { display: none; }
 /* ───── 설정: 무리 제목 + 한 줄 항목, 설명 없음 ───── */
 #modal-form h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
 .section { gap: 10px; }
-#modal-form label.row-set { flex-direction: row; align-items: center; gap: 12px; color: var(--text); font-size: 14px; min-height: 36px; }
+#modal-form .row-set { flex-direction: row; align-items: center; gap: 12px; color: var(--text); font-size: 14px; min-height: 36px; }
 .row-set .lbl { flex: 0 0 auto; min-width: 6.5em; display: flex; gap: 6px; align-items: baseline; }
 .row-set .val { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .row-set input[type=range] { flex: 1; min-width: 0; }
@@ -357,7 +357,7 @@ body.chat-folded #rz-chat { display: none; }
 .act-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .act-list button { text-align: left; border: 0; border-radius: 0; padding: 0 12px; min-height: 40px; font-size: 14px; color: var(--text); background: none; }
 .act-list button + button { border-top: 1px solid var(--line); }
-button.primary.wide { width: 100%; min-height: 42px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 600; }
+button.primary.wide { width: 100%; min-height: 42px; border: 0; border-radius: 10px; background: var(--text); color: var(--bg); font-weight: 600; }
 .keys-fold summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; min-height: 24px; }
 .keys-fold summary::-webkit-details-marker { display: none; }
 .keys-fold summary::before { content: ''; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 150ms ease-out; margin-right: 3px; }
@@ -408,20 +408,16 @@ button.primary.wide { width: 100%; min-height: 42px; border: 0; border-radius: 1
 .drag-ghost { position: fixed; z-index: 120; pointer-events: none; margin: 0; background: var(--side); border-radius: 8px; opacity: .96;
   box-shadow: 0 8px 24px rgba(0,0,0,.18), 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent); transform-origin: 30% 50%; }
 .drag-ghost .more, .drag-ghost .dot { display: none; }
-.drop-line { position: fixed; z-index: 119; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
-.drop-line::before { content: ''; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--accent); box-sizing: border-box; background: var(--side); }
-.row.drop-into { outline: 0; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.drop-line { position: fixed; z-index: 119; height: 2px; border-radius: 1px; background: var(--text); pointer-events: none; }
+.drop-line::before { content: ''; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--text); box-sizing: border-box; background: var(--side); }
+.row.drop-into { outline: 0; background: var(--sel); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text) 35%, transparent); }
 body.dragging, body.dragging * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
 #tree .row { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* 설정 백업: 한 줄에 받기·가져오기 */
-.act-row { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px 0 12px; font-size: 14px; border-top: 1px solid var(--line); }
-.act-row > span { flex: 1; }
-.act-row .pill { min-height: 28px; padding: 0 12px; border-radius: 14px; font-size: 13px; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.act-row + button { border-top: 1px solid var(--line); }
 /* 스크리브너 가져오기: 폴더·책 고르기 */
 .pick-list { max-height: 55dvh; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; padding: 4px 0; }
 #modal-form label.pick-row { flex-direction: row; align-items: center; gap: 8px; min-height: 38px; padding-right: 12px; color: var(--text); font-size: 14px; }
-.pick-row input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex: none; }
+.pick-row input { width: 18px; height: 18px; margin: 0; flex: none; }
 .pick-row .ico { width: 18px; height: 18px; display: grid; place-items: center; color: var(--muted); flex: none; }
 .pick-row .ico svg { width: 17px; height: 17px; }
 .pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -434,3 +430,12 @@ button.primary.wide:disabled { opacity: .4; }
   html.iphone .side-float, html.iphone body .side-float { top: calc(var(--safe-top) + var(--iphone-gap) + (var(--tap) - 40px) / 2); }
   html.iphone #deploy { top: calc(var(--safe-top) + var(--iphone-gap)); }
 }
+
+/* ───── 1.1.4: 흑백 정리 ───── */
+input[type=range], input[type=checkbox] { accent-color: var(--text); }
+.row-set.stack .seg-btns { flex: 1; min-width: 0; }
+/* 설정 목록: 이름 왼쪽, 회색 선 아이콘 오른쪽 */
+.act-list button.act { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.act-ico { display: grid; place-items: center; color: var(--muted); }
+.act-ico svg { width: 17px; height: 17px; }
+#modal-form .row-set { display: flex; }

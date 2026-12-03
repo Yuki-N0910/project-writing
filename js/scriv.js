@@ -4,14 +4,29 @@
 import { unzipSync, strFromU8 } from './vendor-zip.js';
 
 // RTF → 일반 텍스트. 스크리브너는 한글을 \uc0呢0 같은 유니코드 이스케이프로 저장한다.
+// RTF의 \'hh는 '코드 페이지' 바이트. 한글 윈도·옛 맥 스크리브너는 EUC-KR(CP949)로 저장해서
+// 바이트를 모아 그 인코딩으로 풀어야 한글이 됨 (하나씩 서양 문자로 바꾸면 'ÀÌ¹ø'처럼 깨짐)
+const CP = { 949: 'euc-kr', 10003: 'euc-kr', 932: 'shift_jis', 10001: 'shift_jis', 936: 'gbk', 950: 'big5', 65001: 'utf-8', 10000: 'macintosh',
+  1250: 'windows-1250', 1251: 'windows-1251', 1252: 'windows-1252', 1253: 'windows-1253', 1254: 'windows-1254', 1255: 'windows-1255', 1256: 'windows-1256', 1257: 'windows-1257', 1258: 'windows-1258', 874: 'windows-874' };
+const CHARSET = { 77: 'macintosh', 128: 'shift_jis', 129: 'euc-kr', 130: 'euc-kr', 134: 'gbk', 136: 'big5', 161: 'windows-1253', 162: 'windows-1254',
+  177: 'windows-1255', 178: 'windows-1256', 186: 'windows-1257', 204: 'windows-1251', 222: 'windows-874', 238: 'windows-1250' };
+const decoders = {};
+const decode = (bytes, enc) => { try { return (decoders[enc] ||= new TextDecoder(enc)).decode(new Uint8Array(bytes)); } catch { return String.fromCharCode(...bytes); } };
 export function rtfToText(rtf) {
   let out = '', i = 0, depth = 0, uc = 1, skip = 0;
+  // 기본 코드 페이지와 글꼴별 문자 집합 ({\f1\fnil\fcharset129 AppleMyungjo;} 같은 것)
+  const baseEnc = CP[Number(/\\ansicpg(\d+)/.exec(rtf)?.[1])] || 'windows-1252';
+  const fontEnc = {};
+  for (const m of rtf.matchAll(/\\f(\d+)(?:\\[a-z]+-?\d* ?)*?\\fcharset(\d+)/g)) fontEnc[m[1]] = CHARSET[m[2]];
+  let enc = baseEnc, bytes = [];
+  const flush = () => { if (bytes.length) { const t = decode(bytes, enc); bytes = []; if (!skipping()) out += t; } };
   const skipDepth = []; // 이 깊이 이상은 버림 (글꼴표, 색상표, \* 그룹 등)
   const ignoreDest = new Set(['fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'header', 'footer', 'listtable', 'listoverridetable', 'expandedcolortbl', 'generator', 'themedata', 'datastore', 'latentstyles', 'xmlnstbl', 'rsidtbl', 'mmathPr']);
   const skipping = () => skipDepth.length && depth >= skipDepth[skipDepth.length - 1];
   const emit = s => { if (!skipping()) out += s; };
   while (i < rtf.length) {
     const c = rtf[i];
+    if (c !== '\\') flush();
     if (c === '{') { depth++; i++; if (rtf.startsWith('\\*', i)) { skipDepth.push(depth); } continue; }
     if (c === '}') { if (skipDepth.length && depth === skipDepth[skipDepth.length - 1]) skipDepth.pop(); depth--; i++; continue; }
     if (c === '\\') {
@@ -22,14 +37,17 @@ export function rtfToText(rtf) {
       if (n === "'") {
         const hex = rtf.substr(i + 2, 2); i += 4;
         if (skip > 0) { skip--; continue; }
-        emit(String.fromCharCode(parseInt(hex, 16))); continue;
+        if (!skipping()) bytes.push(parseInt(hex, 16)); // 이어지는 바이트를 모았다가 한 번에 풂
+        continue;
       }
+      flush();
       const m = /^\\([a-zA-Z]+)(-?\d+)? ?/.exec(rtf.slice(i, i + 40));
       if (!m) { i++; continue; }
       i += m[0].length;
       const word = m[1], arg = m[2] !== undefined ? Number(m[2]) : null;
       if (ignoreDest.has(word)) { skipDepth.push(depth); continue; }
       if (word === 'uc') { uc = arg ?? 1; continue; }
+      if (word === 'f' && arg != null) { enc = fontEnc[arg] || baseEnc; continue; } // 글꼴이 바뀌면 그 글꼴의 문자 집합으로
       if (word === 'u') { let code = arg; if (code < 0) code += 65536; emit(String.fromCharCode(code)); skip = uc; continue; }
       if (word === 'par' || word === 'line') { emit('\n'); continue; }
       if (word === 'tab') { emit('\t'); continue; }
@@ -46,6 +64,7 @@ export function rtfToText(rtf) {
     if (skip > 0) { skip--; i++; continue; }
     emit(c); i++;
   }
+  flush();
   return out.replace(/ /g, ' ').replace(/\n{3,}/g, '\n\n').replace(/^\s+|\s+$/g, '');
 }
 
