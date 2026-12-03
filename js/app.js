@@ -648,7 +648,7 @@ function makeCmSeg(node) {
   const seg = { id: node.id, el: host, timer: null, loaded: false, pending: false, single: true, view: null };
   const listener = EditorView.updateListener.of(u => {
     if (u.docChanged) seg.onChange?.();
-    if (u.docChanged && seg.loaded && !seg.settingValue) { seg.pending = true; schedule(seg); if (seg === ui.focused || ui.segs.length === 1) updateCounts(); }
+    if (u.docChanged && seg.loaded && !seg.settingValue) { sync.typed(); seg.pending = true; schedule(seg); if (seg === ui.focused || ui.segs.length === 1) updateCounts(); }
     if (u.focusChanged) { if (u.view.hasFocus) { ui.focused = seg; updateCounts(); sync.checkOne(seg.id); } else flush(seg); }
   });
   const repeatKeys = EditorView.domEventHandlers({
@@ -761,7 +761,8 @@ async function flushAll() { await Promise.all(ui.segs.map(flush)); }
 
 function select(id, { focusEditor = true } = {}) {
   ui.focusEditor = focusEditor;
-  flushAll();
+  const hadEdits = ui.segs.some(s => s.pending);
+  flushAll().then(() => { if (hadEdits) sync.now(); }); // 쓰던 글이 있으면 다른 문서로 옮길 때 바로 올림
   ui.selected = id;
   id ? localStorage.setItem('writer.selected', id) : localStorage.removeItem('writer.selected');
   renderTreeSoon();
@@ -888,7 +889,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.8';
+const APP_VERSION = '1.1.9';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1442,7 +1443,7 @@ window.visualViewport?.addEventListener('resize', () => {
 
 // 앱을 닫거나 다른 앱으로 넘어갈 때 바로 저장
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') flushAll();
+  if (document.visibilityState === 'hidden') flushAll().then(() => sync.now()); // 앱을 나가면 기다리지 않고 바로 올림
   else navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
 });
 addEventListener('pagehide', () => flushAll());

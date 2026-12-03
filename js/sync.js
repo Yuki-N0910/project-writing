@@ -240,6 +240,8 @@ async function prefetch() {
 }
 
 const checked = new Map();
+const IDLE = 2000; let lastTyped = 0;
+const typing = () => Date.now() - lastTyped < IDLE;
 export const sync = {
   status: () => status,
   onStatus(fn) { statusListeners.add(fn); fn(status); return () => statusListeners.delete(fn); },
@@ -254,7 +256,7 @@ export const sync = {
     window.addEventListener('online', () => this.run());
     window.addEventListener('offline', () => setStatus('offline'));
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.run(); });
-    setInterval(() => { if (document.visibilityState === 'visible') this.run(); }, 15_000); // 다른 기기 변경을 빨리 받음
+    setInterval(() => { if (document.visibilityState === 'visible' && !typing()) this.run(); }, 15_000); // 다른 기기 변경을 받음 (치는 중엔 쉼)
     if (!drive.hasValidToken()) setStatus(localStorage.getItem('writer.clientId') ? 'auth' : 'local');
   },
 
@@ -298,7 +300,15 @@ export const sync = {
   },
 
   // 편집 후 몇 초 뒤에 몰아서 동기화
-  soon(ms = 1500) { clearTimeout(timer); timer = setTimeout(() => this.run(), ms); },
+  // 치는 동안엔 가만히 있다가, 마지막 입력 후 2초 동안 입력이 없으면 그때 한 번 올림
+  soon(ms = 1500) {
+    clearTimeout(timer);
+    const wait = Math.max(ms, IDLE - (Date.now() - lastTyped));
+    timer = setTimeout(() => (typing() ? this.soon(0) : this.run()), wait);
+  },
+  typed() { lastTyped = Date.now(); },
+  // 앱을 나갈 때처럼 기다리면 안 될 때
+  now() { clearTimeout(timer); return this.run(); },
 
   async run() {
     if (!localStorage.getItem('writer.clientId')) { setStatus('local'); return; }
