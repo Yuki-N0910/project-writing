@@ -346,6 +346,7 @@ function openRowMenu(id, anchor) {
   items.push({ label: '위로', run: async () => { await store.shift(id, -1); sync.soon(); } });
   items.push({ label: '아래로', run: async () => { await store.shift(id, 1); sync.soon(); } });
   items.push({ label: '다른 폴더로 이동…', run: () => moveDialog(id) });
+  items.push({ label: n.type === 'folder' ? '문단 앞에 넣기… (안의 문서 전체)' : '문단 앞에 넣기…', run: () => prefixDialog(id) });
   items.push({ label: '텍스트 파일로 내보내기', run: async () => download(`${n.title}.txt`, await store.exportPlainText(id), 'text/plain') });
   items.push('-');
   items.push({ label: '휴지통으로', danger: true, run: async () => {
@@ -368,6 +369,52 @@ function lookPicker(n) {
   return el('div', { class: 'look-row', role: 'group', 'aria-label': '모양' },
     opt('folder', SVG.folder, '', '폴더', { icon: '' }),
     ...BOOK_COLORS.map(([k, c, label]) => opt(k, SVG.book, c, `책 (${label})`, { icon: 'book', color: k === 'gray' ? '' : k })));
+}
+
+/* 문단 앞에 넣기: 위·아래 줄이 비어 있는(또는 문서 처음·끝인) 줄을 문단으로 보고, 그 맨 앞에 같은 내용을 붙임.
+   이미 그 내용으로 시작하는 문단은 건너뜀(두 번 눌러도 두 칸이 되지 않게). 열린 문서는 ⌘Z로 되돌릴 수 있음 */
+function paragraphStarts(text, prefix) {
+  const lines = text.split('\n'); const out = []; let pos = 0;
+  lines.forEach((l, i) => {
+    const blank = x => x === undefined || x.trim() === '';
+    if (l.trim() !== '' && blank(lines[i - 1]) && blank(lines[i + 1]) && !l.startsWith(prefix)) out.push(pos);
+    pos += l.length + 1;
+  });
+  return out;
+}
+const addPrefix = (text, prefix) => { const at = paragraphStarts(text, prefix); let r = text; for (let k = at.length - 1; k >= 0; k--) r = r.slice(0, at[k]) + prefix + r.slice(at[k]); return [r, at.length]; };
+async function prefixDialog(id) {
+  const n = store.get(id);
+  const docs = n.type === 'doc' ? [n] : store.descendantsDocs(id);
+  await flushAll();
+  const texts = new Map(await Promise.all(docs.map(async d => [d.id, await store.getText(d.id)])));
+  // 위 묶음에서 고르거나(기본: 한 칸), 아래 칸에 직접 입력. 직접 입력하면 그 내용이 우선
+  let picked = ' ';
+  const inp = el('input', { type: 'text', placeholder: '직접 입력', 'aria-label': '넣을 내용 직접 입력' });
+  const go = el('button', { type: 'submit', class: 'primary wide' });
+  const prefix = () => inp.value || picked;
+  const count = () => { const p = prefix(); let c = 0; if (p) for (const t of texts.values()) c += paragraphStarts(t, p).length; go.textContent = c ? `문단 ${fmt(c)}개 앞에 넣기` : '넣을 문단 없음'; go.disabled = !c; return c; };
+  const quick = segButtons([[' ', '한 칸'], ['  ', '두 칸'], ['\u3000', '전각 한 칸']], ' ', v => { picked = v; inp.value = ''; count(); });
+  inp.oninput = () => { quick.querySelectorAll('button').forEach(b => b.classList.toggle('on', !inp.value && b.textContent === { ' ': '한 칸', '  ': '두 칸', '\u3000': '전각 한 칸' }[picked])); count(); };
+  count();
+  const ok = await modal(done => {
+    go.onclick = e => { e.preventDefault(); done(true); };
+    return [el('h3', { text: n.type === 'doc' ? '문단 앞에 넣기' : `"${n.title}" 문단 앞에 넣기` }), quick, inp, go];
+  });
+  if (!ok || !prefix()) return;
+  const p = prefix();
+  for (const d of docs) {
+    const seg = ui.segs.find(s => s.id === d.id && s.loaded && s.view);
+    if (seg) {
+      // 열려 있는 문서: 한 번의 편집으로 넣어서 ⌘Z 한 번에 되돌아감
+      const at = paragraphStarts(seg.get(), p);
+      if (at.length) { seg.view.dispatch({ changes: at.map(from => ({ from, insert: p })), userEvent: 'input' }); seg.pending = true; await flush(seg); }
+    } else {
+      const [r, c] = addPrefix(texts.get(d.id), p);
+      if (c) await store.setText(d.id, r);
+    }
+  }
+  updateCounts(); sync.soon();
 }
 
 function isUnder(id, ancestor) { for (let p = store.get(id)?.parentId; p; p = store.get(p)?.parentId) if (p === ancestor) return true; return false; }
@@ -544,11 +591,23 @@ function makeCmSeg(node) {
     keydown(e, view) {
       if (!isRepeatChar(e) || view.composing) return false;
       e.preventDefault();
-      view.dispatch({ ...view.state.replaceSelection(e.key), scrollIntoView: true, userEvent: 'input.type' });
+      // 길게 눌러 반복되는 따옴표도 둥근 따옴표로
+      let ch = e.key;
+      if (ch === '"' || ch === "'") { const from = view.state.selection.main.from; const prev = from > 0 ? view.state.sliceDoc(from - 1, from) : ''; const open = !prev || /[\s(\[{<“‘「『—–-]/.test(prev); ch = ch === '"' ? (open ? '“' : '”') : (open ? '‘' : '’'); }
+      view.dispatch({ ...view.state.replaceSelection(ch), scrollIntoView: true, userEvent: 'input.type' });
       return true;
     },
   });
-  const make = doc => EditorState.create({ doc, extensions: [repeatKeys,
+  // 곧은 따옴표(" ')를 둥근 따옴표로: 앞이 줄 처음·공백·여는 괄호면 여는 것(“ ‘), 아니면 닫는 것(” ’)
+  const smartQuotes = EditorView.inputHandler.of((view, from, to, text) => {
+    if (text !== '"' && text !== "'") return false;
+    const prev = from > 0 ? view.state.sliceDoc(from - 1, from) : '';
+    const open = !prev || /[\s(\[{<“‘「『—–-]/.test(prev);
+    const q = text === '"' ? (open ? '“' : '”') : (open ? '‘' : '’');
+    view.dispatch({ changes: { from, to, insert: q }, selection: { anchor: from + 1 }, scrollIntoView: true, userEvent: 'input.type' });
+    return true;
+  });
+  const make = doc => EditorState.create({ doc, extensions: [repeatKeys, smartQuotes,
     history(), drawSelection(), search({ top: true }), highlightSelectionMatches(), keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap]), EditorView.lineWrapping, cmTheme, listener, cmPhrases,
     EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', writingsuggestions: 'false' }),
   ] });
@@ -751,7 +810,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.4';
+const APP_VERSION = '1.1.5';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -883,9 +942,8 @@ async function openSettings() {
       el('div', { class: 'act-list' },
         actRow('백업 파일 저장', ICON_SAVE, async () => { await flushAll(); download(`글쓰기 백업 ${today()}.json`, JSON.stringify(await store.exportBackup()), 'application/json'); }),
         actRow('백업 파일 복원', ICON_OPEN, () => { done(); $('#file-import').click(); }),
-        actRow('Scrivener 가져오기', ICON_OPEN, () => { done(); $('#scriv-file').click(); }),
-        /iPad|iPhone|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 ? null
-          : actRow('Scrivener 폴더 가져오기', ICON_OPEN, () => { done(); $('#scriv-dir').click(); }),
+        // 하나로: 맥(데스크톱)은 .scriv 폴더를 그대로, 아이패드·아이폰은 zip을 고름 (아이패드 사파리는 폴더를 못 고름)
+        actRow('Scrivener 가져오기', ICON_OPEN, () => { done(); $(/iPad|iPhone|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 || /iPhone|Android/.test(navigator.userAgent) ? '#scriv-file' : '#scriv-dir').click(); }),
       ),
     ),
     // 키와 토큰: 드라이브 '앱 설정.json'으로 자동으로 들어오니 평소엔 접어 둠

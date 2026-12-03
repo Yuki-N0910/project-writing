@@ -18,7 +18,7 @@ export function rtfToText(rtf) {
   const baseEnc = CP[Number(/\\ansicpg(\d+)/.exec(rtf)?.[1])] || 'windows-1252';
   const fontEnc = {};
   for (const m of rtf.matchAll(/\\f(\d+)(?:\\[a-z]+-?\d* ?)*?\\fcharset(\d+)/g)) fontEnc[m[1]] = CHARSET[m[2]];
-  let enc = baseEnc, bytes = [];
+  let enc = baseEnc, bytes = []; const encStack = [];
   const flush = () => { if (bytes.length) { const t = decode(bytes, enc); bytes = []; if (!skipping()) out += t; } };
   const skipDepth = []; // 이 깊이 이상은 버림 (글꼴표, 색상표, \* 그룹 등)
   const ignoreDest = new Set(['fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'header', 'footer', 'listtable', 'listoverridetable', 'expandedcolortbl', 'generator', 'themedata', 'datastore', 'latentstyles', 'xmlnstbl', 'rsidtbl', 'mmathPr']);
@@ -27,13 +27,16 @@ export function rtfToText(rtf) {
   while (i < rtf.length) {
     const c = rtf[i];
     if (c !== '\\') flush();
-    if (c === '{') { depth++; i++; if (rtf.startsWith('\\*', i)) { skipDepth.push(depth); } continue; }
-    if (c === '}') { if (skipDepth.length && depth === skipDepth[skipDepth.length - 1]) skipDepth.pop(); depth--; i++; continue; }
+    if (c === '{') { encStack.push(enc); depth++; i++; if (rtf.startsWith('\\*', i)) { skipDepth.push(depth); } continue; }
+    if (c === '}') { if (skipDepth.length && depth === skipDepth[skipDepth.length - 1]) skipDepth.pop(); depth--; if (encStack.length) enc = encStack.pop(); i++; continue; }
     if (c === '\\') {
       const n = rtf[i + 1];
+      if (n !== "'") flush(); // 모아 둔 글자를 먼저 씀 (줄바꿈보다 늦게 쓰면 '”'가 다음 문단 앞으로 밀림)
       if (n === '\\' || n === '{' || n === '}') { if (skip > 0) skip--; else emit(n); i += 2; continue; }
       if (n === '\n' || n === '\r') { emit('\n'); i += 2; continue; }
-      if (n === '~') { emit(' '); i += 2; continue; }
+      if (n === '~') { emit('\u00a0'); i += 2; continue; }
+      if (n === '_') { emit('\u2011'); i += 2; continue; }
+      if (n === '-') { i += 2; continue; } // 줄 끝 선택 하이픈: 글자에는 없음
       if (n === "'") {
         const hex = rtf.substr(i + 2, 2); i += 4;
         if (skip > 0) { skip--; continue; }
@@ -65,7 +68,8 @@ export function rtfToText(rtf) {
     emit(c); i++;
   }
   flush();
-  return out.replace(/ /g, ' ').replace(/\n{3,}/g, '\n\n').replace(/^\s+|\s+$/g, '');
+  // 원문 그대로: 빈 줄·공백을 줄이거나 바꾸지 않음. 파일 끝에 붙은 줄바꿈만 뗌
+  return out.replace(/\n+$/, '');
 }
 
 // 파일 목록 { '경로': Uint8Array } 로 통일
