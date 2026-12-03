@@ -47,10 +47,11 @@ export const store = {
   get: id => nodes.get(id),
   all: () => [...nodes.values()],
 
-  children(parentId, { includeDeleted = false } = {}) {
+  // 폴더 메모(note)는 폴더 안의 숨은 문서라 목록·글자 수·이어 이동에는 안 나옴. 지우기·되살리기 때만 같이 다룸
+  children(parentId, { includeDeleted = false, notes = false } = {}) {
     const out = [];
     for (const n of nodes.values()) {
-      if (n.parentId === parentId && (includeDeleted || !n.deleted)) out.push(n);
+      if (n.parentId === parentId && (includeDeleted || !n.deleted) && (notes || !n.note)) out.push(n);
     }
     return out.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
   },
@@ -70,9 +71,25 @@ export const store = {
     return out;
   },
 
+  // 폴더 메모: 폴더마다 하나. 두 기기가 동시에 만들었으면 먼저 만든 것을 씀
+  noteOf(folderId) {
+    let best = null;
+    for (const n of nodes.values()) if (n.note && n.parentId === folderId && !n.deleted && (!best || (n.createdAt || 0) < (best.createdAt || 0))) best = n;
+    return best;
+  },
+  async createNote(folderId) {
+    const node = {
+      id: uid(), parentId: folderId, type: 'doc', note: true, title: '폴더 메모', origin: deviceName(), createdAt: Date.now(),
+      order: 0, updatedAt: Date.now(), dirty: true, deleted: false, remoteId: null, remoteVersion: null, chars: 0, hasContent: true,
+    };
+    nodes.set(node.id, node);
+    await db.putNodeAndContent(node, '');
+    return node;
+  },
+
   trash() {
     // 부모가 휴지통에 없는 최상위 삭제 항목만
-    return [...nodes.values()].filter(n => n.deleted && !(n.parentId && nodes.get(n.parentId)?.deleted))
+    return [...nodes.values()].filter(n => n.deleted && !n.note && !(n.parentId && nodes.get(n.parentId)?.deleted))
       .sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
   },
 
@@ -153,7 +170,7 @@ export const store = {
     const mark = async n => {
       n.deleted = true; n.deletedAt = now;
       await this.save(n, { silent: true });
-      for (const c of this.children(n.id)) await mark(c);
+      for (const c of this.children(n.id, { notes: true })) await mark(c);
     };
     const n = nodes.get(id); if (!n) return;
     await mark(n);
@@ -164,7 +181,7 @@ export const store = {
     const un = async n => {
       n.deleted = false; n.deletedAt = null;
       await this.save(n, { silent: true });
-      for (const c of this.children(n.id, { includeDeleted: true })) await un(c);
+      for (const c of this.children(n.id, { includeDeleted: true, notes: true })) await un(c);
     };
     const n = nodes.get(id); if (!n) return;
     // 부모가 없어졌으면 최상위로
@@ -226,7 +243,7 @@ export const store = {
       app: 'writer', version: 1, exportedAt: new Date().toISOString(),
       nodes: this.all().filter(n => !n.deleted).map(n => ({
         id: n.id, parentId: n.parentId, type: n.type, title: n.title, order: n.order,
-        icon: n.icon || undefined, color: n.color || undefined,
+        icon: n.icon || undefined, color: n.color || undefined, note: n.note || undefined,
         text: n.type === 'doc' ? (contents.get(n.id) ?? null) : undefined,
       })),
     };
@@ -243,7 +260,7 @@ export const store = {
       const n = pending.shift();
       const parent = n.parentId == null ? top.id : idMap.get(n.parentId);
       if (n.parentId != null && !parent) { pending.push(n); continue; }
-      const created = await this.create(n.type, parent, n.title);
+      const created = n.note ? await this.createNote(parent) : await this.create(n.type, parent, n.title);
       created.order = n.order; if (n.icon) { created.icon = n.icon; created.color = n.color || ''; }
       await this.save(created, { silent: true });
       if (n.type === 'doc' && n.text) await this.setText(created.id, n.text);

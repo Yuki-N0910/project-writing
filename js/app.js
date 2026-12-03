@@ -584,6 +584,7 @@ function makeCmSeg(node) {
   const host = el('div', { class: 'cm-host loading' });
   const seg = { id: node.id, el: host, timer: null, loaded: false, pending: false, single: true, view: null };
   const listener = EditorView.updateListener.of(u => {
+    if (u.docChanged) seg.onChange?.();
     if (u.docChanged && seg.loaded && !seg.settingValue) { seg.pending = true; schedule(seg); if (seg === ui.focused || ui.segs.length === 1) updateCounts(); }
     if (u.focusChanged) { if (u.view.hasFocus) { ui.focused = seg; updateCounts(); sync.checkOne(seg.id); } else flush(seg); }
   });
@@ -680,6 +681,11 @@ async function flush(seg) {
   if (seg.isComposing()) { schedule(seg); return; }
   seg.pending = false;
   const text = seg.get();
+  if (seg.noteFor && !store.get(seg.id)) {
+    if (!text) return; // 아무것도 안 썼으면 파일을 만들지 않음
+    const node = store.noteOf(seg.noteFor) || await store.createNote(seg.noteFor);
+    seg.id = node.id;
+  }
   await store.setText(seg.id, text);
   seg.saved = text; // 마지막으로 기기에 저장한 글 (다른 기기 글과 합칠 때 기준)
   setSaveState('기기에 저장됨');
@@ -715,23 +721,24 @@ function openEditor() {
     ed.replaceChildren(seg.el);
     loadSeg(seg).then(() => { if (!narrow() && ui.focusEditor !== false) seg.focus(); });
   } else {
-    // 이어보기: 폴더 안 문서를 순서대로 이어 붙여 보여주고, 각 부분은 자기 파일에 저장
-    ed.className = 'multi';
-    const frag = document.createDocumentFragment();
-    const walk = (pid, depth) => {
-      for (const c of store.children(pid)) {
-        if (c.type === 'folder') { frag.append(el('div', { class: 'seg-folder', text: c.title })); walk(c.id, depth + 1); continue; }
-        const seg = makeSeg(c, false);
-        ui.segs.push(seg);
-        frag.append(el('div', { class: 'seg' },
-          el('div', { class: 'seg-title', onclick: () => select(c.id) }, el('span', { text: c.title }), el('span', { text: '↗' })),
-          seg.ta));
-      }
-    };
-    walk(n.id, 0);
-    if (!ui.segs.length) frag.append(el('div', { class: 'empty', text: '이 폴더에는 아직 문서가 없어요.' }));
-    ed.replaceChildren(frag);
-    ui.segs.forEach(s => io.observe(s.ta));
+    // 폴더: 안의 문서 본문은 불러오지 않음. 이름·요약 한 줄 + 이 폴더에 대한 메모만
+    ed.className = 'folder-page';
+    const docs = store.descendantsDocs(n.id);
+    let subs = 0; const count = pid => store.children(pid).forEach(c => { if (c.type === 'folder') { subs++; count(c.id); } }); count(n.id);
+    const meta = [`문서 ${fmt(docs.length)}개`, subs ? `하위 폴더 ${fmt(subs)}개` : null, `${fmt(store.folderChars(n.id))}자`].filter(Boolean).join(' · ');
+    const head = el('div', { class: 'folder-head' },
+      el('div', { class: 'fh-title' }, nodeIcon(n), el('span', { text: n.title })),
+      el('div', { class: 'fh-meta', text: meta }));
+    // 메모는 처음 쓸 때 만들어짐 (빈 폴더마다 파일이 생기지 않게)
+    const note = store.noteOf(n.id);
+    const seg = makeCmSeg(note || { id: 'note-draft:' + n.id });
+    seg.noteFor = n.id; seg.el.classList.add('folder-note');
+    ui.segs = [seg];
+    ed.replaceChildren(head, seg.el);
+    const markEmpty = () => seg.el.classList.toggle('is-empty', !seg.get());
+    seg.onChange = markEmpty;
+    if (note) loadSeg(seg).then(markEmpty);
+    else { seg.set(''); seg.loaded = true; seg.ready(); markEmpty(); }
   }
   updateCounts();
 }
@@ -766,7 +773,7 @@ function updateCounts() {
   countTimer = setTimeout(() => {
     countTimer = null;
     const seg = ui.focused || (ui.segs.length === 1 ? ui.segs[0] : null);
-    if (seg && seg.loaded) {
+    if (seg && seg.loaded && !seg.noteFor) {
       const c = countChars(seg.get());
       $('#count-doc').textContent = `${fmt(c.withSpaces)}자 (공백 제외 ${fmt(c.noSpaces)}자)`;
     } else $('#count-doc').textContent = '';
@@ -777,7 +784,13 @@ function updateCounts() {
 
 // 다른 기기에서 바뀐 문서가 지금 열려 있으면
 store.on(async (kind, id) => {
-  if (kind === 'tree') { renderTreeSoon(); return; }
+  if (kind === 'tree') {
+    renderTreeSoon();
+    // 폴더 화면에 빈 메모 칸이 열려 있는데 다른 기기에서 만든 메모가 들어오면 바로 보여줌
+    const d = ui.segs[0];
+    if (d?.noteFor && !store.get(d.id) && !d.pending) { const m = store.noteOf(d.noteFor); if (m) { d.id = m.id; d.loaded = false; await loadSeg(d); d.onChange?.(); } }
+    return;
+  }
   if (kind === 'icon') { const c = localStorage.getItem('writer.iconCustom'); if (c && !iconList().includes(c)) saveIconList([...iconList(), c]); applyIcon(); return; }
   if (kind === 'settings') { deployEtag = null; checkDeploy(); chat?.render(); return; }
   if (kind === 'project') { if (!projectName.isContentEditable) projectName.textContent = localStorage.getItem('writer.projectName') || '원고'; return; }
@@ -810,7 +823,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.5';
+const APP_VERSION = '1.1.6';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -873,6 +886,7 @@ function syncLabel() {
   const s = sync.status();
   return el('span', { class: 'sync-label ' + s.state, text: LABEL[s.state] + (s.state === 'synced' && s.detail ? ' ' + s.detail : '') });
 }
+const isTouchDevice = () => /iPhone|iPad|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 // 설정 공용 조각
 const ICON_SAVE = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v9M5.5 8 9 11.5 12.5 8M3 13v1.5c0 .6.4 1 1 1h10c.6 0 1-.4 1-1V13"/></svg>';
 const ICON_OPEN = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11.5v-9M5.5 6 9 2.5 12.5 6M3 13v1.5c0 .6.4 1 1 1h10c.6 0 1-.4 1-1V13"/></svg>';
@@ -942,8 +956,8 @@ async function openSettings() {
       el('div', { class: 'act-list' },
         actRow('백업 파일 저장', ICON_SAVE, async () => { await flushAll(); download(`글쓰기 백업 ${today()}.json`, JSON.stringify(await store.exportBackup()), 'application/json'); }),
         actRow('백업 파일 복원', ICON_OPEN, () => { done(); $('#file-import').click(); }),
-        // 하나로: 맥(데스크톱)은 .scriv 폴더를 그대로, 아이패드·아이폰은 zip을 고름 (아이패드 사파리는 폴더를 못 고름)
-        actRow('Scrivener 가져오기', ICON_OPEN, () => { done(); $(/iPad|iPhone|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 || /iPhone|Android/.test(navigator.userAgent) ? '#scriv-file' : '#scriv-dir').click(); }),
+        // 맥에서만: .scriv 폴더를 그대로 고름 (아이패드·아이폰에서는 줄 자체가 없음)
+        isTouchDevice() ? null : actRow('Scrivener 가져오기', ICON_OPEN, () => { done(); $('#scriv-dir').click(); }),
       ),
     ),
     // 키와 토큰: 드라이브 '앱 설정.json'으로 자동으로 들어오니 평소엔 접어 둠
@@ -1146,6 +1160,7 @@ async function importScrivener(input) {
       } else if (anyOn(n)) {
         const c = await store.create('folder', parent, n.title);
         if (n.icon) await store.setLook(c.id, { icon: n.icon, color: n.color });
+        if (n.note && n.checked) { const m = await store.createNote(c.id); await store.setText(m.id, n.note); }
         await add(n.children, c.id, n.checked);
       }
     }
@@ -1453,7 +1468,7 @@ const keysHud = (() => {
   let node = null, timer = null;
   const build = () => {
     node = el('div', { id: 'keys-hud', role: 'dialog', 'aria-label': '키보드 단축키' },
-      el('div', { class: 'hud-title', text: 'Writing something' }),
+      el('div', { class: 'hud-title', text: 'Shortcuts' }),
       el('div', { class: 'hud-cols' }, ...KEY_GROUPS.map(([g, items]) => el('section', {},
         el('h5', { text: g }),
         ...items.map(([name, key]) => el('div', { class: 'hud-row' }, el('span', { text: name }), el('kbd', { text: key }))))),

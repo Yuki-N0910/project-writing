@@ -83,7 +83,7 @@ async function pull(rootId) {
         order: Number(p.order) || 0, updatedAt: Date.parse(f.modifiedTime) || Date.now(),
         origin: p.origin || '', createdAt: Number(p.created) || Date.parse(f.createdTime) || 0,
         dirty: false, deleted: false, remoteId: f.id, remoteVersion: f.version,
-        chars: Number(p.chars) || 0, hasContent: false, icon: p.icon || '', color: p.color || '',
+        chars: Number(p.chars) || 0, hasContent: false, icon: p.icon || '', color: p.color || '', note: p.note === '1',
       };
       touched.push([local, f]);
       byRemote.set(f.id, local);
@@ -96,7 +96,7 @@ async function pull(rootId) {
     if (!local.dirty) {
       local.title = local.type === 'folder' ? f.name : f.name.replace(/\.txt$/, '');
       local.order = Number(p.order) || local.order;
-      local.icon = p.icon || ''; local.color = p.color || '';
+      local.icon = p.icon || ''; local.color = p.color || ''; local.note = p.note === '1';
       await db.setMeta('btitle:' + local.id, local.title);
       local.chars = Number(p.chars) || local.chars;
       local.remoteVersion = f.version;
@@ -200,7 +200,7 @@ async function push(rootId) {
     const parentRemote = n.parentId ? store.get(n.parentId)?.remoteId : rootId;
     if (!parentRemote) continue; // 부모가 아직 안 올라감: 다음 동기화 때
     const props = { lid: n.id, type: n.type, order: String(n.order), chars: String(n.chars || 0), origin: n.origin || '', created: String(n.createdAt || ''), editor: deviceName(),
-      icon: n.icon || '', color: n.color || '' };
+      icon: n.icon || '', color: n.color || '', note: n.note ? '1' : '' };
     let text = n.type === 'doc' && n.hasContent ? (await db.getContent(n.id)) ?? '' : undefined;
     let r;
     if (!n.remoteId) {
