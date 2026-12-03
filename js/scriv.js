@@ -97,7 +97,16 @@ export async function readScrivener(input) {
     const own = textOf(uuid);
     if (own) children.unshift({ type: 'doc', title: `${title} (폴더 메모)`, text: own });
     if (type === 'ResearchFolder' && !children.length) return null; // 글이 없는 자료 폴더는 건너뜀
-    return { type: 'folder', title, children };
+    // 스크리브너 아이콘(예: 'Book Green', 'Notebook')이 책이면 책 모양 + 색으로
+    const iconName = item.querySelector(':scope > MetaData > IconFileName')?.textContent || '';
+    let icon = '', color = '';
+    if (/book/i.test(iconName)) {
+      icon = 'book';
+      const m = iconName.toLowerCase();
+      color = /red|pink/.test(m) ? 'red' : /orange|brown/.test(m) ? 'orange' : /yellow|gold/.test(m) ? 'yellow' : /green/.test(m) ? 'green'
+        : /blue|cyan|teal/.test(m) ? 'blue' : /purple|violet/.test(m) ? 'purple' : '';
+    }
+    return { type: 'folder', title, children, icon, color };
   };
   const binder = xml.querySelector('Binder');
   if (!binder) throw new Error('바인더를 찾지 못했어요.');

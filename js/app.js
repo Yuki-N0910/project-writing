@@ -27,8 +27,18 @@ const SVG = {
   chev: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>',
   folder: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 5.2c0-.9.7-1.7 1.7-1.7h3.2l1.6 1.8h5.8c.9 0 1.7.7 1.7 1.7v6.3c0 .9-.8 1.7-1.7 1.7H3.7c-1 0-1.7-.8-1.7-1.7z"/></svg>',
   doc: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4.5 2.5h5.7l3.3 3.3v8c0 .9-.7 1.7-1.7 1.7H4.5c-.9 0-1.7-.8-1.7-1.7V4.2c0-.9.8-1.7 1.7-1.7z"/><path d="M10 2.6v3.4h3.4M6 9.5h6M6 12h4"/></svg>',
+  // 책: 표지 + 책갈피. 모든 책이 같은 모양이고 색만 다름 (표지는 같은 색을 옅게 채움)
+  book: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M4.2 2.5H14v10.8H5.1c-.6 0-1.1.5-1.1 1.1s.5 1.1 1.1 1.1H14" /><path d="M4.2 2.5h9.8v10.8H5.1c-.4 0-.8.1-1.1.3V3.3c0-.4.4-.8.8-.8z" fill="currentColor" fill-opacity=".2" stroke="none"/><path d="M4 14.4V3.3c0-.4.4-.8.8-.8"/><path d="M7.5 2.6v5.2l1.4-1 1.4 1V2.6"/></svg>',
   trash: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12M7.2 5V3.6c0-.6.5-1.1 1.1-1.1h1.4c.6 0 1.1.5 1.1 1.1V5M4.6 5l.7 9.3c.1.9.8 1.7 1.7 1.7h4c.9 0 1.6-.8 1.7-1.7L13.4 5M7.5 8v5M10.5 8v5"/></svg>',
   more: '<svg viewBox="0 0 18 18" fill="currentColor"><circle cx="4" cy="9" r="1.4"/><circle cx="9" cy="9" r="1.4"/><circle cx="14" cy="9" r="1.4"/></svg>',
+};
+// 책 색: 어느 테마에서나 잘 보이는 차분한 일곱 가지
+const BOOK_COLORS = [['gray', '', '회색'], ['red', '#e0524f', '빨강'], ['orange', '#ee8a3c', '주황'], ['yellow', '#d9a915', '노랑'], ['green', '#3fa45b', '초록'], ['blue', '#3d82e6', '파랑'], ['purple', '#8b68d2', '보라']];
+const bookColor = c => BOOK_COLORS.find(x => x[0] === c)?.[1] || '';
+const nodeIcon = n => {
+  if (n.type !== 'folder') return svgEl(SVG.doc, 'ico');
+  if (n.icon !== 'book') return svgEl(SVG.folder, 'ico');
+  const s = svgEl(SVG.book, 'ico book'); const c = bookColor(n.color); if (c) s.style.color = c; return s;
 };
 const svgEl = (html, cls) => { const s = document.createElement('span'); s.className = cls; s.innerHTML = html; return s; };
 
@@ -60,9 +70,9 @@ function renderTree() {
     for (const n of kids) {
       const isFolder = n.type === 'folder';
       const open = ui.expanded.has(n.id);
-      const row = el('div', { class: 'row' + (n.id === ui.selected ? ' selected' : ''), role: 'treeitem', 'data-id': n.id, draggable: 'true' },
+      const row = el('div', { class: 'row' + (n.id === ui.selected ? ' selected' : '') + (drag?.id === n.id ? ' drag-src' : ''), role: 'treeitem', 'data-id': n.id },
         isFolder ? svgEl(SVG.chev, 'caret' + (open ? ' open' : '')) : el('span', { class: 'caret' }),
-        svgEl(isFolder ? SVG.folder : SVG.doc, 'ico'),
+        nodeIcon(n),
         el('span', { class: 'name' }, n.title, counts.get(n.title) > 1 ? el('span', { class: 'origin', text: origin(n) }) : null),
         n.dirty && drive.isConnected() ? el('span', { class: 'dot', title: '아직 드라이브에 안 올라감' }) : null,
         el('span', { class: 'cnt', text: isFolder ? '' : (n.chars ? fmt(n.chars) : '') }),
@@ -84,7 +94,7 @@ function renderTree() {
     if (!trashed.length) frag.append(el('div', { class: 'row empty-row', text: '비어 있음' }));
     for (const n of trashed) {
       const row = el('div', { class: 'row trashed', role: 'treeitem', 'data-id': n.id, 'data-trash': '1' },
-        el('span', { class: 'caret' }), svgEl(n.type === 'folder' ? SVG.folder : SVG.doc, 'ico'),
+        el('span', { class: 'caret' }), nodeIcon(n),
         el('span', { class: 'name', text: n.title }),
         (() => { const b = el('button', { class: 'more', 'data-more': '1', title: '메뉴', 'aria-label': `${n.title} 메뉴` }); b.innerHTML = SVG.more; return b; })());
       row.style.paddingLeft = '20px';
@@ -93,10 +103,12 @@ function renderTree() {
   }
   tree.replaceChildren(frag);
   tree.scrollTop = scroll;
+  if (drag?.on) { drag.tg = dropTarget(drag.x, drag.y); showDrop(drag.tg); } // 끄는 중에 다시 그려져도 놓을 자리 표시 유지
 }
 
 const TRASH = '__trash__';
 $('#tree').addEventListener('click', e => {
+  if (Date.now() - (ui.suppressClick || 0) < 300) return; // 방금 끌어서 놓은 것
   const row = e.target.closest('.row'); if (!row || !row.dataset.id) return;
   const id = row.dataset.id;
   if (id === TRASH) { toggle(TRASH); return; }
@@ -145,7 +157,6 @@ function startRename(row, id, { thenEditor = false } = {}) {
   const name = row.querySelector('.name'); const n = store.get(id);
   if (!name || !n) return;
   name.querySelector('.origin')?.remove(); // 이름만 고치게 출처 표시는 잠시 뺌
-  row.draggable = false;
   name.contentEditable = 'true';
   name.focus();
   const r = document.createRange(); r.selectNodeContents(name);
@@ -173,49 +184,105 @@ function toggle(id, force) {
   renderTreeSoon();
 }
 
-// 데스크톱 끌어서 옮기기
-let dragId = null;
-$('#tree').addEventListener('dragstart', e => { dragId = e.target.closest('.row')?.dataset.id; e.dataTransfer.effectAllowed = 'move'; });
-$('#tree').addEventListener('dragover', e => {
-  const row = e.target.closest('.row'); if (!row || !dragId) return;
-  e.preventDefault();
-  document.querySelectorAll('.drop-into').forEach(r => r.classList.remove('drop-into'));
-  if (row.dataset.trash || row.classList.contains('empty-row')) return;
-  if (row.dataset.id === TRASH) { row.dataset.pos = 'into'; row.classList.add('drop-into'); return; }
-  const n = store.get(row.dataset.id);
-  const r = row.getBoundingClientRect(); const y = (e.clientY - r.top) / r.height;
-  row.dataset.pos = n.type === 'folder' && y > .25 && y < .75 ? 'into' : y < .5 ? 'before' : 'after';
-  if (row.dataset.pos === 'into') row.classList.add('drop-into');
-  row.style.boxShadow = row.dataset.pos === 'before' ? 'inset 0 2px 0 var(--accent)' : row.dataset.pos === 'after' ? 'inset 0 -2px 0 var(--accent)' : '';
-});
-$('#tree').addEventListener('dragleave', e => { const row = e.target.closest('.row'); if (row) { row.style.boxShadow = ''; row.classList.remove('drop-into'); } });
-$('#tree').addEventListener('drop', async e => {
-  const row = e.target.closest('.row'); if (!row || !dragId) return;
-  e.preventDefault();
-  if (row.dataset.id === TRASH) {
-    row.classList.remove('drop-into');
-    await flushAll(); await store.remove(dragId);
-    if (ui.selected === dragId || isUnder(ui.selected, dragId)) select(null);
-    sync.soon(); dragId = null; renderTreeSoon(); return;
+/* ───────────── 끌어서 순서 바꾸기 ─────────────
+   손가락: 0.35초 누르고 있으면 들어 올려짐 / 마우스·트랙패드: 누른 채 6px 움직이면 시작.
+   들린 줄은 손가락을 1:1로 따라오고, 놓을 자리는 선(앞·뒤) 또는 폴더 강조(안으로)로 보여줌.
+   닫힌 폴더 위에 0.7초 머물면 열림. 위·아래 끝에 가면 목록이 저절로 스크롤. Esc로 취소. */
+let drag = null;
+const dragLine = el('div', { class: 'drop-line', hidden: '' });
+document.body.append(dragLine);
+function dropTarget(x, y) {
+  const hit = document.elementFromPoint(x, y)?.closest('#tree .row');
+  if (!hit || hit.classList.contains('empty-row') || hit.dataset.trash) return null;
+  if (hit.dataset.id === TRASH) return { row: hit, pos: 'trash' };
+  const t = store.get(hit.dataset.id); if (!t) return null;
+  if (t.id === drag.id || isUnder(t.id, drag.id)) return null; // 자기 자신·자기 안으로는 못 감
+  const r = hit.getBoundingClientRect(); const f = (y - r.top) / r.height;
+  const pos = t.type === 'folder' && f > .25 && f < .75 ? 'into' : f < .5 ? 'before' : 'after';
+  return { row: hit, node: t, pos };
+}
+function showDrop(tg) {
+  document.querySelectorAll('#tree .drop-into').forEach(r => r.classList.remove('drop-into'));
+  dragLine.hidden = true;
+  if (!tg) return;
+  if (tg.pos === 'into' || tg.pos === 'trash') { tg.row.classList.add('drop-into'); return; }
+  const r = tg.row.getBoundingClientRect(); const ico = tg.row.querySelector('.ico').getBoundingClientRect();
+  dragLine.hidden = false;
+  dragLine.style.left = ico.left + 'px'; dragLine.style.width = (r.right - ico.left - 6) + 'px';
+  dragLine.style.top = (tg.pos === 'before' ? r.top : r.bottom) - 1 + 'px';
+}
+function startDrag(row, x, y) {
+  const r = row.getBoundingClientRect();
+  const ghost = row.cloneNode(true); ghost.classList.add('drag-ghost'); ghost.classList.remove('selected');
+  ghost.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;padding-left:${row.style.paddingLeft}`;
+  document.body.append(ghost);
+  drag.ghost = ghost; drag.ox = x - r.left; drag.oy = y - r.top; drag.on = true;
+  row.classList.add('drag-src'); document.body.classList.add('dragging');
+  ghost.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.03)' }], { duration: 160, easing: 'cubic-bezier(.2,.9,.3,1)', fill: 'forwards' });
+  navigator.vibrate?.(8);
+}
+function moveDrag(x, y) {
+  drag.x = x; drag.y = y;
+  drag.ghost.style.left = (x - drag.ox) + 'px'; drag.ghost.style.top = (y - drag.oy) + 'px';
+  const tg = dropTarget(x, y); drag.tg = tg; showDrop(tg);
+  // 닫힌 폴더 위에 머물면 열기
+  const fid = tg?.pos === 'into' && !ui.expanded.has(tg.node.id) ? tg.node.id : null;
+  if (fid !== drag.hoverFolder) { clearTimeout(drag.openTimer); drag.hoverFolder = fid; if (fid) drag.openTimer = setTimeout(() => { toggle(fid, true); }, 700); }
+}
+function autoScroll() {
+  if (!drag?.on) return;
+  const t = $('#tree'), r = t.getBoundingClientRect(), edge = 44;
+  const v = drag.y < r.top + edge ? -(r.top + edge - drag.y) : drag.y > r.bottom - edge ? drag.y - (r.bottom - edge) : 0;
+  if (v) { t.scrollTop += Math.max(-14, Math.min(14, v / 3)); moveDrag(drag.x, drag.y); }
+  requestAnimationFrame(autoScroll);
+}
+async function endDrag(cancel) {
+  const d = drag; drag = null;
+  clearTimeout(d.pressTimer); clearTimeout(d.openTimer);
+  if (!d.on) return;
+  showDrop(null); document.body.classList.remove('dragging');
+  d.ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120 }).onfinish = () => d.ghost.remove();
+  document.querySelectorAll('#tree .drag-src').forEach(r => r.classList.remove('drag-src'));
+  ui.suppressClick = Date.now();
+  const tg = d.tg;
+  if (cancel || !tg) return;
+  if (tg.pos === 'trash') {
+    await flushAll(); await store.remove(d.id); trashUndo.push(d.id);
+    if (ui.selected === d.id || isUnder(ui.selected, d.id)) select(null);
+  } else if (tg.pos === 'into') { await store.move(d.id, tg.node.id); toggle(tg.node.id, true); }
+  else {
+    const sibs = store.children(tg.node.parentId).filter(s => s.id !== d.id);
+    const i = sibs.findIndex(s => s.id === tg.node.id);
+    await store.move(d.id, tg.node.parentId, tg.pos === 'before' ? i : i + 1);
   }
-  const target = store.get(row.dataset.id); const pos = row.dataset.pos;
-  if (!target) { dragId = null; return; }
-  if (target.id !== dragId) {
-    if (pos === 'into') { await store.move(dragId, target.id); toggle(target.id, true); }
-    else {
-      const sibs = store.children(target.parentId).filter(s => s.id !== dragId);
-      const i = sibs.findIndex(s => s.id === target.id);
-      await store.move(dragId, target.parentId, pos === 'before' ? i : i + 1);
-    }
-    sync.soon();
-  }
-  dragId = null; renderTreeSoon();
+  sync.soon(); renderTreeSoon();
+}
+$('#tree').addEventListener('pointerdown', e => {
+  if (e.button > 0 || drag) return;
+  const row = e.target.closest('.row');
+  if (!row || !row.dataset.id || row.dataset.id === TRASH || row.dataset.trash || row.classList.contains('empty-row')) return;
+  if (e.target.closest('[data-more], [contenteditable=true]')) return;
+  drag = { id: row.dataset.id, row, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, pid: e.pointerId, touch: e.pointerType === 'touch', on: false };
+  if (drag.touch) drag.pressTimer = setTimeout(() => { if (drag && !drag.on) { startDrag(row, drag.x, drag.y); autoScroll(); } }, 350);
 });
+window.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.pid) return;
+  drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.on) { moveDrag(e.clientX, e.clientY); return; }
+  const dist = Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy);
+  if (drag.touch) { if (dist > 8) { clearTimeout(drag.pressTimer); drag = null; } return; } // 누르기 전에 움직이면 스크롤
+  if (dist > 6) { startDrag(drag.row, drag.sx, drag.sy); moveDrag(e.clientX, e.clientY); autoScroll(); }
+});
+window.addEventListener('pointerup', e => { if (drag && e.pointerId === drag.pid) endDrag(false); });
+window.addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.pid) endDrag(!drag.on); });
+// 들고 있는 동안 목록이 손가락을 따라 스크롤되지 않게
+document.addEventListener('touchmove', e => { if (drag?.on) e.preventDefault(); }, { passive: false });
+window.addEventListener('keydown', e => { if (drag?.on && e.key === 'Escape') { e.preventDefault(); endDrag(true); } }, true);
 
 /* ───────────── 메뉴 / 모달 ───────────── */
 function openMenu(anchor, items) {
   const m = $('#menu');
-  m.replaceChildren(...items.map(it => it === '-' ? el('hr') : el('button', {
+  m.replaceChildren(...items.map(it => it === '-' ? el('hr') : it instanceof Node ? it : el('button', {
     class: it.danger ? 'danger' : '', text: it.label,
     onclick: () => { closeMenu(); it.run(); },
   })));
@@ -240,7 +307,7 @@ function modal(build) {
   return new Promise(resolve => {
     const d = $('#modal'); const f = $('#modal-form');
     const done = v => { d.close(); resolve(v); };
-    f.replaceChildren(...build(done));
+    f.replaceChildren(...build(done).filter(x => x != null && x !== false)); // 빈 항목이 'null' 글자로 찍히지 않게
     d.onclose = () => resolve(undefined);
     // 창 바깥(어두운 배경)을 누르면 닫힘. 닫기·취소 버튼은 두지 않음
     d.onclick = e => { if (e.target === d) d.close(); };
@@ -265,6 +332,8 @@ function openRowMenu(id, anchor) {
   const n = store.get(id);
   const items = [];
   if (n.type === 'folder') {
+    items.push(lookPicker(n));
+    items.push('-');
     items.push({ label: '이 폴더에 새 문서', run: () => newNode('doc', id) });
     items.push({ label: '이 폴더에 새 폴더', run: () => newNode('folder', id) });
     items.push('-');
@@ -283,6 +352,20 @@ function openRowMenu(id, anchor) {
     sync.soon();
   } });
   openMenu(anchor, items);
+}
+
+// 폴더 메뉴 맨 위: 폴더 / 책(색 일곱 가지) 중 고르기. 누르면 바로 바뀜
+function lookPicker(n) {
+  const cur = n.icon === 'book' ? n.color || 'gray' : 'folder';
+  const opt = (key, html, color, label, look) => {
+    const b = el('button', { type: 'button', class: 'look' + (cur === key ? ' on' : ''), title: label, 'aria-label': label });
+    b.innerHTML = html; if (color) b.style.color = color;
+    b.onclick = async () => { closeMenu(); await store.setLook(n.id, look); sync.soon(); };
+    return b;
+  };
+  return el('div', { class: 'look-row', role: 'group', 'aria-label': '모양' },
+    opt('folder', SVG.folder, '', '폴더', { icon: '' }),
+    ...BOOK_COLORS.map(([k, c, label]) => opt(k, SVG.book, c, `책 (${label})`, { icon: 'book', color: k === 'gray' ? '' : k })));
 }
 
 function isUnder(id, ancestor) { for (let p = store.get(id)?.parentId; p; p = store.get(p)?.parentId) if (p === ancestor) return true; return false; }
@@ -634,7 +717,7 @@ function updateCounts() {
 // 다른 기기에서 바뀐 문서가 지금 열려 있으면
 store.on(async (kind, id) => {
   if (kind === 'tree') { renderTreeSoon(); return; }
-  if (kind === 'icon') { applyIcon(); return; }
+  if (kind === 'icon') { const c = localStorage.getItem('writer.iconCustom'); if (c && !iconList().includes(c)) saveIconList([...iconList(), c]); applyIcon(); return; }
   if (kind === 'settings') { deployEtag = null; checkDeploy(); chat?.render(); return; }
   if (kind === 'project') { if (!projectName.isContentEditable) projectName.textContent = localStorage.getItem('writer.projectName') || '원고'; return; }
   if (kind !== 'remote') return;
@@ -666,7 +749,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -781,8 +864,9 @@ async function openSettings() {
       el('h4', { text: '백업' }),
       el('div', { class: 'act-list' },
         el('button', { type: 'button', text: '전체 텍스트 내보내기', onclick: async () => download(`원고 전체 ${today()}.txt`, await store.exportPlainText(null), 'text/plain') }),
-        el('button', { type: 'button', text: '백업 파일 받기', onclick: async () => { await flushAll(); download(`글쓰기 백업 ${today()}.json`, JSON.stringify(await store.exportBackup()), 'application/json'); } }),
-        el('button', { type: 'button', text: '백업 파일에서 가져오기', onclick: () => { done(); $('#file-import').click(); } }),
+        el('div', { class: 'act-row' }, el('span', { text: '백업 파일' }),
+          el('button', { type: 'button', class: 'pill', text: '받기', onclick: async () => { await flushAll(); download(`글쓰기 백업 ${today()}.json`, JSON.stringify(await store.exportBackup()), 'application/json'); } }),
+          el('button', { type: 'button', class: 'pill', text: '가져오기', onclick: () => { done(); $('#file-import').click(); } })),
         el('button', { type: 'button', text: 'Scrivener에서 가져오기 (.zip)', onclick: () => { done(); $('#scriv-file').click(); } }),
         /iPad|iPhone|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 ? null
           : el('button', { type: 'button', text: 'Scrivener에서 가져오기 (.scriv 폴더)', onclick: () => { done(); $('#scriv-dir').click(); } }),
@@ -883,14 +967,27 @@ function applyIcon() {
   manifestUrl = URL.createObjectURL(new Blob([JSON.stringify(m)], { type: 'application/manifest+json' }));
   document.querySelector('link[rel=manifest]').href = manifestUrl;
 }
-// 아이콘은 사용자가 넣은 것 하나만 보여줌. 누르면 사진에서 바꾸기
+// 앱 아이콘: 넣은 사진들 + 추가(+). 누르면 그 아이콘으로 바뀜. 고른 아이콘이 기본
+const iconList = () => { try { const l = JSON.parse(localStorage.getItem('writer.iconList') || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } };
+const saveIconList = l => { try { localStorage.setItem('writer.iconList', JSON.stringify(l.slice(0, 12))); } catch {} };
+// 예전 버전에서 넣은 아이콘(하나)을 목록으로 옮김
+(() => { const c = localStorage.getItem('writer.iconCustom'); const l = iconList(); if (c && !l.includes(c)) saveIconList([c, ...l]); })();
 function iconPicker() {
-  const custom = localStorage.getItem('writer.iconCustom');
-  const b = el('button', { type: 'button', class: 'icon-opt' + (custom ? ' on' : ' add'), 'aria-label': custom ? '앱 아이콘 바꾸기' : '앱 아이콘 고르기' });
-  if (custom) b.append(el('img', { src: custom, alt: '' }));
-  else b.innerHTML = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 5v10M5 10h10"/></svg>';
-  b.onclick = () => $('#icon-file').click();
-  return el('div', { class: 'icon-grid' }, b);
+  const cur = localStorage.getItem('writer.iconCustom');
+  const box = el('div', { class: 'icon-grid' });
+  for (const url of iconList()) {
+    const b = el('button', { type: 'button', class: 'icon-opt' + (url === cur ? ' on' : ''), 'aria-label': '이 아이콘으로' }, el('img', { src: url, alt: '' }));
+    b.onclick = () => {
+      localStorage.setItem('writer.iconCustom', url); localStorage.setItem('writer.icon', 'custom');
+      box.querySelectorAll('.icon-opt').forEach(x => x.classList.toggle('on', x === b)); iconChanged();
+    };
+    box.append(b);
+  }
+  const add = el('button', { type: 'button', class: 'icon-opt add', 'aria-label': '사진에서 아이콘 추가' });
+  add.innerHTML = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 5v10M5 10h10"/></svg>';
+  add.onclick = () => $('#icon-file').click();
+  box.append(add);
+  return box;
 }
 $('#icon-file').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -898,7 +995,9 @@ $('#icon-file').onchange = async e => {
   const size = 180, c = document.createElement('canvas'); c.width = c.height = size;
   const m = Math.min(img.naturalWidth, img.naturalHeight);
   c.getContext('2d').drawImage(img, (img.naturalWidth - m) / 2, (img.naturalHeight - m) / 2, m, m, 0, 0, size, size);
-  localStorage.setItem('writer.iconCustom', c.toDataURL('image/png')); localStorage.setItem('writer.icon', 'custom');
+  const url = c.toDataURL('image/png');
+  localStorage.setItem('writer.iconCustom', url); localStorage.setItem('writer.icon', 'custom');
+  saveIconList([...iconList().filter(x => x !== url), url]);
   URL.revokeObjectURL(img.src); iconChanged();
   if ($('#modal').open) { $('#modal').close(); openSettings(); }
 };
@@ -926,17 +1025,58 @@ async function importScrivener(input) {
   let proj;
   try { proj = await readScrivener(input); }
   catch (err) { confirmBox('가져오기 실패', String(err.message || err)); return; }
-  const ok = await confirmBox(`"${proj.title}" 가져오기`, `문서 ${fmt(proj.docs)}개, ${fmt(proj.chars)}자를 새 폴더로 가져와요. 지금 원고는 그대로 둬요.`, '가져오기');
+  // 폴더·책마다 체크 상자. 위를 고르면 아래도 같이, 아래가 섞이면 위는 '일부'로 보임
+  const folders = [];
+  const prep = (nodes, parent, depth) => nodes.forEach(n => {
+    if (n.type !== 'folder') return;
+    n.checked = true; n.parent = parent; n.depth = depth;
+    n.ownDocs = n.children.filter(c => c.type === 'doc').length;
+    folders.push(n); prep(n.children, n, depth + 1);
+  });
+  prep(proj.tree, null, 0);
+  const subs = n => n.children.filter(c => c.type === 'folder');
+  const totalDocs = n => n.children.reduce((a, c) => a + (c.type === 'doc' ? 1 : totalDocs(c)), 0);
+  const looseDocs = proj.tree.filter(n => n.type === 'doc');
+  const boxes = new Map();
+  const setDown = (n, v) => { n.checked = v; subs(n).forEach(c => setDown(c, v)); };
+  const state = n => { const all = [n, ...subs(n).flatMap(function f(c) { return [c, ...subs(c).flatMap(f)]; })]; const on = all.filter(x => x.checked).length; return on === 0 ? 'none' : on === all.length ? 'all' : 'some'; };
+  const count = el('span');
+  const refresh = () => {
+    for (const [n, cb] of boxes) { const st = state(n); cb.checked = st !== 'none'; cb.indeterminate = st === 'some'; }
+    const docs = folders.reduce((a, n) => a + (n.checked ? n.ownDocs : 0), 0) + looseDocs.length;
+    count.textContent = `문서 ${fmt(docs)}개 가져오기`;
+    go.disabled = !docs;
+  };
+  const go = el('button', { type: 'submit', class: 'primary wide' }, count);
+  const rows = folders.map(n => {
+    const cb = el('input', { type: 'checkbox' }); boxes.set(n, cb);
+    cb.onchange = () => { setDown(n, cb.checked || cb.indeterminate); refresh(); };
+    const r = el('label', { class: 'pick-row' }, cb, nodeIcon({ type: 'folder', icon: n.icon, color: n.color }),
+      el('span', { class: 'pick-name', text: n.title }), el('span', { class: 'pick-cnt', text: totalDocs(n) ? fmt(totalDocs(n)) : '' }));
+    r.style.paddingLeft = (10 + n.depth * 18) + 'px';
+    return r;
+  });
+  refresh();
+  const ok = await modal(done => {
+    go.onclick = e => { e.preventDefault(); done(true); };
+    return [el('h3', { text: `"${proj.title}" 가져오기` }), el('div', { class: 'pick-list' }, rows), go];
+  });
   if (!ok) return;
   const top = await store.create('folder', null, proj.title);
-  const add = async (nodes, parent) => {
+  const anyOn = n => n.checked || subs(n).some(anyOn);
+  const add = async (nodes, parent, take) => {
     for (const n of nodes) {
-      const c = await store.create(n.type, parent, n.title);
-      if (n.type === 'doc') { if (n.text) await store.setText(c.id, n.text); }
-      else await add(n.children, c.id);
+      if (n.type === 'doc') {
+        if (!take) continue;
+        const c = await store.create('doc', parent, n.title); if (n.text) await store.setText(c.id, n.text);
+      } else if (anyOn(n)) {
+        const c = await store.create('folder', parent, n.title);
+        if (n.icon) await store.setLook(c.id, { icon: n.icon, color: n.color });
+        await add(n.children, c.id, n.checked);
+      }
     }
   };
-  await add(proj.tree, top.id);
+  await add(proj.tree, top.id, true);
   toggle(top.id, true); select(top.id, { focusEditor: false }); sync.soon();
 }
 $('#scriv-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importScrivener(f); };

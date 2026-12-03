@@ -18,11 +18,11 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif;
   -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; border-radius: 6px; padding: 6px 10px; }
-button:hover { background: var(--sel); }
+html { -webkit-tap-highlight-color: transparent; } /* 버튼은 누르거나 올려도 색이 안 바뀜 */
 button.icon { width: var(--tap); height: var(--tap); padding: 0; display: inline-grid; place-items: center; color: var(--muted); }
 button.icon svg { width: 20px; height: 20px; }
 /* 누르는 순간 반응 */
-button, .row { transition: transform 100ms ease-out, background-color 100ms ease-out; }
+button, .row { transition: transform 100ms ease-out; }
 button:active, .row:active { transform: scale(0.97); }
 @media (prefers-reduced-motion: reduce) { button:active, .row:active { transform: none; } }
 @media (pointer: coarse) { :root { --tap: 44px; } }
@@ -67,7 +67,7 @@ body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right
 
 .row { display: flex; align-items: center; gap: 6px; padding: 0 4px; height: var(--tap); border-radius: 6px; cursor: default;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-.row:hover { background: color-mix(in srgb, var(--sel) 60%, transparent); }
+@media (hover: hover) and (pointer: fine) { .row:hover { background: color-mix(in srgb, var(--sel) 60%, transparent); } }
 .row.selected { background: var(--sel); }
 .row.drop-into { outline: 2px solid var(--accent); outline-offset: -2px; }
 .row .caret { width: 20px; height: 20px; display: grid; place-items: center; color: var(--muted); flex: none; }
@@ -101,7 +101,6 @@ body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right
 #title { position: absolute; left: 50%; top: 0; height: var(--bar-h); transform: translateX(-50%); width: min(34%, 360px);
   text-align: center; text-overflow: ellipsis; font: inherit; font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--muted);
   background: none; border: 0; outline: none; padding: 0 8px; transition: opacity 300ms ease-out, color 150ms ease-out; }
-#title:hover, #title:focus { color: var(--text); }
 #title:disabled { visibility: hidden; }
 body.typing #title:not(:focus) { opacity: 0; pointer-events: none; }
 @media (max-width: 759px) { #title { display: none; } }
@@ -121,7 +120,6 @@ body.typing #title:not(:focus) { opacity: 0; pointer-events: none; }
 .seg { margin-bottom: 8px; }
 .seg + .seg { border-top: 1px dashed var(--line); padding-top: 18px; }
 .seg-title { font-size: 13px; color: var(--muted); margin-bottom: 10px; cursor: pointer; display: flex; gap: 8px; }
-.seg-title:hover { color: var(--accent); }
 .seg-folder { font-size: 13px; font-weight: 600; color: var(--accent); margin: 26px 0 6px; }
 .seg textarea.loading { opacity: .4; }
 
@@ -153,12 +151,20 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 #scrim { display: none; }
 @media (max-width: 759px) {
   #sidebar { position: fixed; z-index: 40; top: 0; bottom: 0; left: 0; width: min(320px, 86vw);
-    transform: translateX(-102%); transition: transform .2s ease; visibility: hidden; }
-  body.side-open #sidebar { transform: none; visibility: visible; box-shadow: 0 0 40px rgba(0,0,0,.4); }
-  body.side-open #scrim { display: block; position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.35); }
+    transform: translateX(-102%); transition: transform 340ms cubic-bezier(.32, .72, 0, 1), visibility 0s linear 340ms; visibility: hidden; }
+  body.side-open #sidebar { transform: none; visibility: visible; transition: transform 340ms cubic-bezier(.32, .72, 0, 1), visibility 0s; box-shadow: 0 0 40px rgba(0,0,0,.4); }
+  #scrim { display: block; position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.35); opacity: 0; pointer-events: none; transition: opacity 340ms cubic-bezier(.32, .72, 0, 1); }
+  body.side-open #scrim { opacity: 1; pointer-events: auto; }
   #editor { padding: 12px 18px 40vh; }
 }
-@media (min-width: 760px) { body.side-hidden #sidebar { display: none; } }
+/* 사이드바 열고 닫기: 왼쪽으로 밀려 들어갔다 같은 길로 나옴. iOS 시트와 같은 감속 곡선, 중간에 다시 누르면 그 자리에서 되돌아감 */
+@media (min-width: 760px) {
+  #sidebar { transition: margin-left 340ms cubic-bezier(.32, .72, 0, 1), visibility 0s linear 0s; }
+  body.side-hidden #sidebar { margin-left: calc(-1 * var(--side-w) - 1px); visibility: hidden; transition: margin-left 340ms cubic-bezier(.32, .72, 0, 1), visibility 0s linear 340ms; }
+  body.side-hidden .side-float { animation: float-in 220ms ease-out 140ms both; }
+}
+@keyframes float-in { from { opacity: 0; transform: scale(.9); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { #sidebar, body.side-hidden #sidebar { transition-duration: 0s, 0s !important; } body.side-hidden .side-float { animation: none; } }
 .seg-btns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .seg-btns button { border: 1px solid var(--line); padding: 8px 4px; font-size: 13px; }
 .seg-btns button.on { border-color: var(--accent); color: var(--accent); }
@@ -212,7 +218,6 @@ body { background: transparent !important; }
 #chat-input { flex: 1; resize: none; font: inherit; font-size: 15px; line-height: 1.45; padding: 8px 10px; border-radius: 10px;
   border: 1px solid var(--line); background: var(--bg); color: var(--text); outline: none; max-height: 140px; }
 #chat-send { flex: none; color: var(--muted); }
-#chat-send:hover { color: var(--text); }
 #chat-send.busy { color: var(--bad); }
 
 /* 같은 일을 하는 버튼은 한 곳에만: 사이드바가 보이면 아래 바의 설정과 '기기에만 저장' 칩은 숨김 (계정 줄에 있음) */
@@ -249,7 +254,7 @@ html, .cm-content, #editor textarea, #chat-input { -webkit-touch-callout: none; 
 .modal-head .ver { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* 앱 아이콘 고르기 */
-.icon-grid { display: flex; }
+.icon-grid { display: flex; flex-wrap: wrap; gap: 10px; }
 .icon-opt { width: 64px; padding: 0; aspect-ratio: 1; border-radius: 22%; overflow: hidden; border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); }
 .icon-opt img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .icon-opt.on { border-color: transparent; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
@@ -283,7 +288,6 @@ html.no-select, html.no-select * { -webkit-user-select: none !important; user-se
 .side-float { position: fixed; z-index: 35; top: calc(var(--safe-top) + 32px + (var(--tap) - 36px) / 2); left: 14px; width: 36px; height: 36px; padding: 0;
   border-radius: 50%; border: 1px solid var(--line); background: var(--bg); color: var(--muted); display: none; place-items: center; }
 .side-float svg { width: 18px; height: 18px; }
-.side-float:hover { background: var(--sel); color: var(--text); }
 @media (pointer: coarse) { .side-float { width: 40px; height: 40px; top: calc(var(--safe-top) + 32px + (var(--tap) - 40px) / 2); } }
 @media (min-width: 760px) { body.side-hidden .side-float { display: grid; } }
 @media (max-width: 759px) { body:not(.side-open) .side-float { display: grid; } }
@@ -328,10 +332,10 @@ body.chat-folded #rz-chat { display: none; }
 /* 세션 줄: 왼쪽으로 밀면 오른쪽에서 삭제 버튼이 나옴 */
 .chat-sess-wrap { position: relative; overflow: hidden; border-radius: 8px; transition: height 200ms ease-out, opacity 200ms ease-out; }
 .chat-sess-wrap.removing { opacity: 0; }
-.chat-sess-wrap .chat-sess { position: relative; z-index: 1; background: var(--side); border: 0; border-radius: 0; touch-action: pan-y; will-change: transform; transition: background-color 100ms ease-out; }
+.chat-sess-wrap .chat-sess { position: relative; z-index: 1; background: var(--side); border: 0; border-radius: 0; touch-action: pan-y; will-change: transform; }
 .chat-sess-wrap .chat-sess:active { transform: none; }
 .chat-sess-wrap:not(.reveal) .chat-sess-del { visibility: hidden; }
-@media (hover: hover) { .chat-sess-wrap .chat-sess:hover { background: var(--sel); } }
+
 .chat-sess-wrap .chat-sess.animating { transition: transform 300ms cubic-bezier(.25, 1, .5, 1); }
 .chat-sess-del { position: absolute; top: 0; right: 0; bottom: 0; width: 76px; border: 0; outline: 0; background: var(--bad); color: #fff;
   font-size: 13px; font-weight: 600; border-radius: 0; }
@@ -353,7 +357,6 @@ body.chat-folded #rz-chat { display: none; }
 .act-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .act-list button { text-align: left; border: 0; border-radius: 0; padding: 0 12px; min-height: 40px; font-size: 14px; color: var(--text); background: none; }
 .act-list button + button { border-top: 1px solid var(--line); }
-.act-list button:hover { background: var(--sel); }
 button.primary.wide { width: 100%; min-height: 42px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 600; }
 .keys-fold summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; min-height: 24px; }
 .keys-fold summary::-webkit-details-marker { display: none; }
@@ -393,3 +396,34 @@ button.primary.wide { width: 100%; min-height: 42px; border: 0; border-radius: 1
 #modal-form .keys-fold label.row-set { flex-direction: column; align-items: stretch; gap: 6px; font-size: 13px; color: var(--muted); }
 #modal-form .keys-fold .row-set input { width: 100%; flex: none; }
 #modal-form .keys-fold label.row-set + label.row-set { margin-top: 6px; }
+
+/* ───── 1.1.1 ───── */
+/* 폴더 메뉴: 모양 고르기 (폴더 + 책 일곱 색) */
+.look-row { display: flex; gap: 2px; padding: 4px 6px; }
+.menu .look-row button.look { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; color: var(--muted); border-radius: 8px; }
+.look svg { width: 17px; height: 17px; }
+.menu .look-row button.look.on { box-shadow: inset 0 0 0 1.5px currentColor; }
+/* 끌어서 옮기기 */
+.row.drag-src { opacity: .35; }
+.drag-ghost { position: fixed; z-index: 120; pointer-events: none; margin: 0; background: var(--side); border-radius: 8px; opacity: .96;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18), 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent); transform-origin: 30% 50%; }
+.drag-ghost .more, .drag-ghost .dot { display: none; }
+.drop-line { position: fixed; z-index: 119; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.drop-line::before { content: ''; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--accent); box-sizing: border-box; background: var(--side); }
+.row.drop-into { outline: 0; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+body.dragging, body.dragging * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+#tree .row { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* 설정 백업: 한 줄에 받기·가져오기 */
+.act-row { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px 0 12px; font-size: 14px; border-top: 1px solid var(--line); }
+.act-row > span { flex: 1; }
+.act-row .pill { min-height: 28px; padding: 0 12px; border-radius: 14px; font-size: 13px; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.act-row + button { border-top: 1px solid var(--line); }
+/* 스크리브너 가져오기: 폴더·책 고르기 */
+.pick-list { max-height: 55dvh; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; padding: 4px 0; }
+#modal-form label.pick-row { flex-direction: row; align-items: center; gap: 8px; min-height: 38px; padding-right: 12px; color: var(--text); font-size: 14px; }
+.pick-row input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex: none; }
+.pick-row .ico { width: 18px; height: 18px; display: grid; place-items: center; color: var(--muted); flex: none; }
+.pick-row .ico svg { width: 17px; height: 17px; }
+.pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-cnt { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+button.primary.wide:disabled { opacity: .4; }

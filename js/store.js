@@ -128,6 +128,13 @@ export const store = {
     await this.save(n);
   },
 
+  // 폴더 모양: 폴더 또는 책(색 하나). 책은 같은 아이콘에 색만 다름
+  async setLook(id, { icon = '', color = '' } = {}) {
+    const n = nodes.get(id); if (!n || n.type !== 'folder') return;
+    n.icon = icon; n.color = icon === 'book' ? color : '';
+    await this.save(n);
+  },
+
   async shift(id, dir) {
     const n = nodes.get(id); if (!n) return;
     const sibs = this.children(n.parentId);
@@ -219,6 +226,7 @@ export const store = {
       app: 'writer', version: 1, exportedAt: new Date().toISOString(),
       nodes: this.all().filter(n => !n.deleted).map(n => ({
         id: n.id, parentId: n.parentId, type: n.type, title: n.title, order: n.order,
+        icon: n.icon || undefined, color: n.color || undefined,
         text: n.type === 'doc' ? (contents.get(n.id) ?? null) : undefined,
       })),
     };
@@ -236,7 +244,8 @@ export const store = {
       const parent = n.parentId == null ? top.id : idMap.get(n.parentId);
       if (n.parentId != null && !parent) { pending.push(n); continue; }
       const created = await this.create(n.type, parent, n.title);
-      created.order = n.order; await this.save(created, { silent: true });
+      created.order = n.order; if (n.icon) { created.icon = n.icon; created.color = n.color || ''; }
+      await this.save(created, { silent: true });
       if (n.type === 'doc' && n.text) await this.setText(created.id, n.text);
       idMap.set(n.id, created.id);
     }
