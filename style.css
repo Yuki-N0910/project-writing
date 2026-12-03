@@ -427,8 +427,8 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none 
 .pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-cnt { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 button.primary.wide:disabled { opacity: .4; }
-/* 아이폰: 위쪽 시스템 블러(안전 영역 아래 약 40pt) 밑으로 버튼·제목을 내림 */
-:root { --iphone-gap: 48px; }
+/* 아이폰: 위쪽 시스템 블러를 피해 버튼·제목을 원래 자리에서 10px만 내림 */
+:root { --iphone-gap: 10px; }
 @media (max-width: 759px) {
   html.iphone #doc-head { height: calc(var(--iphone-gap) + var(--tap)); padding-top: var(--iphone-gap); }
   html.iphone .side-float, html.iphone body .side-float { top: calc(var(--safe-top) + var(--iphone-gap) + (var(--tap) - 40px) / 2); }
