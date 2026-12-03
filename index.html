@@ -58,11 +58,12 @@
       <div id="empty" class="empty">목록에서 문서를 고르거나 ⌘N으로 새 문서를 만드세요. 구글 드라이브를 연결하면 저장된 원고를 불러와요.</div>
       <div id="editor"></div>
     </section>
+    <!-- 다른 기기에서 화면 밖에 새 글이 들어오면 본문 가운데 위/아래에 뜨는 팝업 -->
+    <button id="remote-chip" type="button" hidden></button>
     <footer id="bottombar">
       <span id="save-state" hidden></span>
       <button id="sync-chip" class="chip" title="동기화"></button>
       <input id="title" placeholder="제목" autocomplete="off" spellcheck="false" aria-label="문서 제목">
-      <button id="remote-chip" type="button" hidden></button>
       <span id="count-total"></span>
       <span id="count-doc"></span>
       <button id="btn-settings" class="icon" title="설정" aria-label="설정"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>

@@ -313,12 +313,12 @@ html.no-select, html.no-select * { -webkit-user-select: none !important; user-se
 /* 본문 폭 손잡이: 본문 글자 가장자리(= 가운데 ± 폭/2 − 안쪽 여백 24px)에 투명하게 깔림 */
 .measure-handle { position: absolute; z-index: 5; top: calc(var(--safe-top) + 32px); bottom: calc(var(--bar-h) + var(--safe-bottom));
   width: 32px; touch-action: none; cursor: col-resize; }
-.measure-handle.left { left: max(0px, calc(50% - var(--measure) / 2 + 24px - 30px)); }
-.measure-handle.right { right: max(0px, calc(50% - var(--measure) / 2 + 24px - 30px)); }
+.measure-handle.left { left: max(0px, calc(50% - var(--measure) / 2 + 24px - 38px)); } /* 글자 칸 바깥에만 (첫 글자 위에 겹치지 않게) */
+.measure-handle.right { right: max(0px, calc(50% - var(--measure) / 2 + 24px - 38px)); }
 /* 잡는 영역은 글자 바깥쪽으로 치우치게(글자 클릭을 방해하지 않게), 선은 글자 가장자리 바로 바깥 */
 .measure-handle::after { content: ""; position: absolute; top: 0; bottom: 0; width: 2px; border-radius: 1px; background: var(--muted);
   opacity: 0; transition: opacity 150ms ease-out; }
-.measure-handle.left::after { left: 24px; } .measure-handle.right::after { right: 24px; }
+.measure-handle.left::after { left: 30px; } .measure-handle.right::after { right: 30px; }
 body.measuring .measure-handle::after { opacity: .6; }
 body.measuring, body.measuring * { cursor: col-resize !important; user-select: none !important; -webkit-user-select: none !important; }
 #doc-head[hidden] ~ .measure-handle { display: none; }
@@ -465,7 +465,18 @@ input[type=range], input[type=checkbox] { accent-color: var(--text); }
 .folder-note.is-empty::before { content: '이 폴더에 대한 메모'; position: absolute; left: 0; top: 4px; color: var(--muted); opacity: .7; pointer-events: none; font-size: var(--font-size); line-height: var(--line-height); }
 
 /* ───── 1.1.7: 다른 기기에서 들어온 글 ───── */
-.cm-remote-flash { background: var(--sel); border-radius: 2px; animation: remote-fade 1.6s ease-out .2s forwards; }
+/* 노란 형광펜 빛: 밝은·어두운 테마 모두에서 보이도록 투명하게 섞음 */
+.cm-remote-flash { background: color-mix(in srgb, #f2c94c 38%, transparent); border-radius: 2px; animation: remote-fade 1.6s ease-out .2s forwards; }
 @keyframes remote-fade { to { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { .cm-remote-flash { animation: none; } }
-#remote-chip { font-size: 12px; color: var(--text); padding: 0 10px; height: 26px; border-radius: 13px; background: var(--sel); white-space: nowrap; }
+/* 화면 밖 새 글 팝업: 본문 가운데에 떠 있는 작은 알약. 아래쪽이면 아래에서, 위쪽이면 위에서 살짝 들어옴 */
+#remote-chip { position: absolute; z-index: 20; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 7px;
+  height: 32px; padding: 0 14px; border-radius: 16px; font-size: 13px; color: var(--text); white-space: nowrap;
+  background: var(--bg); border: 1px solid var(--line); box-shadow: 0 6px 20px rgba(0,0,0,.12), 0 1px 3px rgba(0,0,0,.08); }
+#remote-chip::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #f2c94c; }
+#remote-chip.down { animation: chip-up 240ms cubic-bezier(.2,.9,.3,1); }
+#remote-chip.up { animation: chip-down 240ms cubic-bezier(.2,.9,.3,1); }
+@keyframes chip-up { from { opacity: 0; transform: translate(-50%, 8px); } }
+@keyframes chip-down { from { opacity: 0; transform: translate(-50%, -8px); } }
+@media (prefers-reduced-motion: reduce) { #remote-chip.up, #remote-chip.down { animation: none; } }
+@media (hover: hover) and (pointer: fine) { .measure-handle { cursor: text; } }

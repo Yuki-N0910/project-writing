@@ -520,13 +520,20 @@ const cmPhrases = EditorState.phrases.of({
 let lastPointerMouse = false;
 function attachMouseControl(view) {
   const dom = view.contentDOM;
+  // 편집기를 닫으면 창·여백에 붙인 감지기도 같이 뗌
+  const ac = new AbortController(), sig = { capture: true, signal: ac.signal };
+  const destroy = view.destroy.bind(view); view.destroy = () => { ac.abort(); destroy(); };
   let dragAnchor = null, last = { t: 0, x: 0, y: 0, n: 0 };
   const posAt = e => view.posAtCoords({ x: e.clientX, y: e.clientY }, false);
-  // 끌어서 선택할 때 문장 끝을 지나 아래 빈 줄로 넘어가면 줄바꿈까지 잡혀 줄 끝까지 칠해짐 → 마지막 글자에서 멈춤
-  const trimHead = (anchor, head) => {
+  // 끌어서 선택: 어느 방향으로 끌든 줄바꿈은 잡지 않음.
+  // 뒤쪽 끝이 다음 줄 맨 앞(빈 줄 포함)에 걸리면 앞 문장 끝으로, 앞쪽 끝이 줄 끝(빈 줄 포함)에 걸리면 다음 줄 처음으로 당김
+  const trimSel = (anchor, head) => {
     const doc = view.state.doc;
-    while (head > anchor) { const l = doc.lineAt(head); if (head === l.from && l.number > 1) head = l.from - 1; else break; }
-    return Math.max(head, Math.min(anchor, head));
+    let lo = Math.min(anchor, head), hi = Math.max(anchor, head);
+    while (hi > lo) { const l = doc.lineAt(hi); if (hi === l.from && l.number > 1) hi = l.from - 1; else break; }
+    while (lo < hi) { const l = doc.lineAt(lo); if (lo === l.to && l.number < doc.lines) lo = l.to + 1; else break; }
+    if (lo > hi) lo = hi;
+    return anchor <= head ? { anchor: lo, head: hi } : { anchor: hi, head: lo };
   };
   // 포인터 이벤트는 브라우저마다 클릭 횟수(detail)를 안 주기도 해서 직접 셈
   const clickCount = e => {
@@ -534,7 +541,7 @@ function attachMouseControl(view) {
     last = { t: e.timeStamp, x: e.clientX, y: e.clientY, n: near ? last.n + 1 : 1 };
     return last.n;
   };
-  dom.addEventListener('pointerdown', e => {
+  const down = e => {
     lastPointerMouse = e.pointerType === 'mouse';
     if (e.button === 2 || (e.buttons & 2)) { secondaryGuard(e); return; }
     if (!lastPointerMouse || dom.getAttribute('contenteditable') !== 'true') return;
@@ -546,16 +553,27 @@ function attachMouseControl(view) {
     if (n === 2) { const w = view.state.wordAt(pos); if (w) view.dispatch({ selection: { anchor: w.from, head: w.to } }); dragAnchor = null; return; }
     if (n >= 3) { const l = view.state.doc.lineAt(pos); view.dispatch({ selection: { anchor: l.from, head: l.to } }); dragAnchor = null; return; }
     const anchor = e.shiftKey ? view.state.selection.main.anchor : pos;
-    view.dispatch({ selection: { anchor, head: pos } });
+    view.dispatch({ selection: trimSel(anchor, pos) });
     dragAnchor = anchor;
     try { dom.setPointerCapture(e.pointerId); } catch {}
-  }, true);
-  dom.addEventListener('pointermove', e => {
+  };
+  dom.addEventListener('pointerdown', down, true);
+  // 글자 칸 바깥 여백(양옆·아래)에서 시작해도 같은 규칙으로 선택 (편집기 기본 선택은 줄바꿈까지 잡아서 줄 끝까지 칠해짐)
+  const wrapEl = document.getElementById('main'); // 편집 영역 + 양옆 폭 손잡이 자리까지
+  const marginDown = e => {
+    if (dom.contains(e.target) || e.target.closest('.cm-panels, .folder-head, #bottombar, #doc-head, button, input')) return;
+    if (e.target.closest('.measure-handle') && e.pointerType !== 'mouse') return; // 폭 손잡이는 손가락용. 마우스·트랙패드는 그 자리에서도 글자 선택
+    down(e);
+  };
+  wrapEl.addEventListener('pointerdown', marginDown, sig);
+  view.dom.addEventListener('pointerdown', e => { if (!dom.contains(e.target) && !e.target.closest('.cm-panels')) down(e); }, true);
+  // 끄는 중에는 포인터가 어디로 가든 따라감
+  window.addEventListener('pointermove', e => {
     if (dragAnchor == null || e.pointerType !== 'mouse') return;
-    const pos = posAt(e); if (pos != null) view.dispatch({ selection: { anchor: dragAnchor, head: trimHead(dragAnchor, pos) }, scrollIntoView: true });
-  }, true);
+    const pos = posAt(e); if (pos != null) view.dispatch({ selection: trimSel(dragAnchor, pos), scrollIntoView: true });
+  }, sig);
   const up = () => { dragAnchor = null; };
-  dom.addEventListener('pointerup', up, true); dom.addEventListener('pointercancel', up, true);
+  window.addEventListener('pointerup', up, sig); window.addEventListener('pointercancel', up, sig);
   for (const t of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']) {
     dom.addEventListener(t, e => {
       if (t === 'contextmenu' || (t === 'mousedown' && e.button === 2)) { secondaryGuard(e); return; }
@@ -615,6 +633,12 @@ function flashRemote(seg, from, to) {
   const chip = $('#remote-chip');
   if (!where) { chip.hidden = true; return; }
   chip.textContent = where === 'up' ? '위쪽에 새 글 ↑' : '아래쪽에 새 글 ↓';
+  // 본문 가운데: 위쪽이면 본문 맨 위, 아래쪽이면 아래 바(제목) 바로 위
+  const main = $('#main').getBoundingClientRect(), w = $('#editor-wrap').getBoundingClientRect(), col = v.contentDOM.getBoundingClientRect();
+  chip.style.left = (col.left + col.width / 2 - main.left) + 'px';
+  chip.style.top = where === 'up' ? (w.top - main.top + 12) + 'px' : '';
+  chip.style.bottom = where === 'down' ? (main.bottom - w.bottom + 12) + 'px' : '';
+  chip.className = where;
   chip.hidden = false;
   chip.onclick = () => { chip.hidden = true; v.dispatch({ effects: [EditorView.scrollIntoView(from, { y: 'center' }), flashAdd.of([{ from, to: Math.min(to, v.state.doc.length) }])] }); clearTimeout(flashTimer); flashTimer = setTimeout(() => v.dispatch({ effects: flashClear.of(null) }), 1800); };
   clearTimeout(offTimer); offTimer = setTimeout(() => { chip.hidden = true; }, 8000);
@@ -864,7 +888,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.7';
+const APP_VERSION = '1.1.8';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
