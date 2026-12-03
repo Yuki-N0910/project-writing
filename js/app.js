@@ -3,7 +3,7 @@ import { sync, merge3 } from './sync.js';
 import { drive, redirectUri } from './drive.js';
 import { initChat, chatPrefs, MODELS } from './chat.js';
 import { readScrivener } from './scriv.js';
-import { EditorView, EditorState, keymap, drawSelection, history, historyKeymap, defaultKeymap, search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches } from './vendor-cm.js';
+import { EditorView, EditorState, StateField, StateEffect, Decoration, keymap, drawSelection, history, historyKeymap, defaultKeymap, search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches } from './vendor-cm.js';
 
 // 이 앱의 구글 OAuth 클라이언트 ID (공개돼도 되는 값). 기기마다 붙여넣지 않아도 되게 기본값으로 넣어둠.
 const DEFAULT_CLIENT_ID = '798038494695-7kgng1r128t78jqqk5017iji1tikh0af.apps.googleusercontent.com';
@@ -522,6 +522,12 @@ function attachMouseControl(view) {
   const dom = view.contentDOM;
   let dragAnchor = null, last = { t: 0, x: 0, y: 0, n: 0 };
   const posAt = e => view.posAtCoords({ x: e.clientX, y: e.clientY }, false);
+  // 끌어서 선택할 때 문장 끝을 지나 아래 빈 줄로 넘어가면 줄바꿈까지 잡혀 줄 끝까지 칠해짐 → 마지막 글자에서 멈춤
+  const trimHead = (anchor, head) => {
+    const doc = view.state.doc;
+    while (head > anchor) { const l = doc.lineAt(head); if (head === l.from && l.number > 1) head = l.from - 1; else break; }
+    return Math.max(head, Math.min(anchor, head));
+  };
   // 포인터 이벤트는 브라우저마다 클릭 횟수(detail)를 안 주기도 해서 직접 셈
   const clickCount = e => {
     const near = Math.abs(e.clientX - last.x) < 5 && Math.abs(e.clientY - last.y) < 5 && e.timeStamp - last.t < 450;
@@ -546,7 +552,7 @@ function attachMouseControl(view) {
   }, true);
   dom.addEventListener('pointermove', e => {
     if (dragAnchor == null || e.pointerType !== 'mouse') return;
-    const pos = posAt(e); if (pos != null) view.dispatch({ selection: { anchor: dragAnchor, head: pos }, scrollIntoView: true });
+    const pos = posAt(e); if (pos != null) view.dispatch({ selection: { anchor: dragAnchor, head: trimHead(dragAnchor, pos) }, scrollIntoView: true });
   }, true);
   const up = () => { dragAnchor = null; };
   dom.addEventListener('pointerup', up, true); dom.addEventListener('pointercancel', up, true);
@@ -580,6 +586,39 @@ function attachMouseControl(view) {
   }
 }
 
+/* 다른 기기에서 들어온 글 표시: 들어온 부분에 사이드바 선택색을 칠했다가 1.6초에 걸쳐 빠짐.
+   화면 밖이 바뀌었으면 아래 바에 '위쪽/아래쪽에 새 글'을 잠깐 띄우고, 누르면 그 자리로 감 */
+const flashAdd = StateEffect.define(), flashClear = StateEffect.define();
+const flashMark = Decoration.mark({ class: 'cm-remote-flash' });
+const flashField = StateField.define({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    deco = deco.map(tr.changes);
+    for (const e of tr.effects) {
+      if (e.is(flashAdd)) deco = deco.update({ add: e.value.filter(r => r.to > r.from).map(r => flashMark.range(r.from, r.to)) });
+      if (e.is(flashClear)) deco = Decoration.none;
+    }
+    return deco;
+  },
+  provide: f => EditorView.decorations.from(f),
+});
+let flashTimer = null, offTimer = null;
+function flashRemote(seg, from, to) {
+  const v = seg.view; if (!v || to <= from) return;
+  v.dispatch({ effects: flashAdd.of([{ from, to }]) });
+  clearTimeout(flashTimer); flashTimer = setTimeout(() => v.dispatch({ effects: flashClear.of(null) }), 1800);
+  // 화면 밖이면 아래 바에 알림
+  // 멀리 떨어진 곳은 아직 그려지지 않아서 좌표가 없음 → 지금 보이는 범위와 위치로 판단
+  const wrap = $('#editor-wrap').getBoundingClientRect(); const c = v.coordsAtPos(from);
+  const vis = v.visibleRanges, first = vis[0]?.from ?? 0, last = vis[vis.length - 1]?.to ?? v.state.doc.length;
+  const where = c ? (c.bottom < wrap.top ? 'up' : c.top > wrap.bottom ? 'down' : null) : (from < first ? 'up' : from > last ? 'down' : null);
+  const chip = $('#remote-chip');
+  if (!where) { chip.hidden = true; return; }
+  chip.textContent = where === 'up' ? '위쪽에 새 글 ↑' : '아래쪽에 새 글 ↓';
+  chip.hidden = false;
+  chip.onclick = () => { chip.hidden = true; v.dispatch({ effects: [EditorView.scrollIntoView(from, { y: 'center' }), flashAdd.of([{ from, to: Math.min(to, v.state.doc.length) }])] }); clearTimeout(flashTimer); flashTimer = setTimeout(() => v.dispatch({ effects: flashClear.of(null) }), 1800); };
+  clearTimeout(offTimer); offTimer = setTimeout(() => { chip.hidden = true; }, 8000);
+}
 function makeCmSeg(node) {
   const host = el('div', { class: 'cm-host loading' });
   const seg = { id: node.id, el: host, timer: null, loaded: false, pending: false, single: true, view: null };
@@ -609,7 +648,7 @@ function makeCmSeg(node) {
     return true;
   });
   const make = doc => EditorState.create({ doc, extensions: [repeatKeys, smartQuotes,
-    history(), drawSelection(), search({ top: true }), highlightSelectionMatches(), keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap]), EditorView.lineWrapping, cmTheme, listener, cmPhrases,
+    history(), drawSelection(), search({ top: true }), keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap]), flashField, EditorView.lineWrapping, cmTheme, listener, cmPhrases,
     EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', writingsuggestions: 'false' }),
   ] });
   seg.view = new EditorView({ state: make(''), parent: host });
@@ -624,8 +663,10 @@ function makeCmSeg(node) {
     while (a < max && cur.charCodeAt(a) === v.charCodeAt(a)) a++;
     let b = 0; while (b < max - a && cur.charCodeAt(cur.length - 1 - b) === v.charCodeAt(v.length - 1 - b)) b++;
     seg.settingValue = true;
-    seg.view.dispatch({ changes: { from: a, to: cur.length - b, insert: v.slice(a, v.length - b) } });
+    const ins = v.slice(a, v.length - b);
+    seg.view.dispatch({ changes: { from: a, to: cur.length - b, insert: ins } });
     seg.settingValue = false;
+    if (ins && !seg.quiet) flashRemote(seg, a, a + ins.length); // 들어온 글자만 칠함
   };
   seg.ready = () => { seg.view.contentDOM.setAttribute('contenteditable', 'true'); host.classList.remove('loading'); };
   seg.focus = () => seg.view.focus();
@@ -823,7 +864,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.6';
+const APP_VERSION = '1.1.7';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
