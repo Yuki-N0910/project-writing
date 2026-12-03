@@ -889,7 +889,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.9';
+const APP_VERSION = '1.1.10';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -978,6 +978,8 @@ async function openSettings() {
   size.oninput = () => { applyPrefs({ fontSize: size.value }); sizeVal.textContent = `${size.value}px`; };
   // 선택 상자 대신 눌러 고르는 묶음 (아이폰·아이패드 사파리는 한 화면에 선택 상자가 여럿이면 값이 안 바뀌는 버그가 있음)
   const lh = segButtons(['1.6', '1.85', '2.1', '2.4'].map(v => [v, v]), localStorage.getItem('writer.lineHeight') || '1.85', v => applyPrefs({ lineHeight: v }));
+  const idle = segButtons([['1000', '1초'], ['2000', '2초'], ['3000', '3초'], ['5000', '5초']], localStorage.getItem('writer.syncIdle') || '2000',
+    v => localStorage.setItem('writer.syncIdle', v));
   const model = segButtons(MODELS.map(([v, label]) => [v, label.replace(/\s*\(.*\)$/, '')]), chatPrefs.model(), v => chatPrefs.setModel(v));
   // 입력칸: 치는 동안 기기에 바로 저장, 커서를 떼는 순간 드라이브에도 올림
   const field = (key, { type = 'text', placeholder = '', shared = false, onSave } = {}) => {
@@ -1014,6 +1016,7 @@ async function openSettings() {
     el('div', { class: 'section' },
       el('h4', { text: '기기' }),
       row('이 기기 이름', devName),
+      row('동기화 대기', idle),
       row('AI 모델', model),
     ),
     el('div', { class: 'section' },

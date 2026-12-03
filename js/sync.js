@@ -240,8 +240,10 @@ async function prefetch() {
 }
 
 const checked = new Map();
-const IDLE = 2000; let lastTyped = 0;
-const typing = () => Date.now() - lastTyped < IDLE;
+// 마지막 입력 후 이만큼 입력이 없을 때만 올림 (설정 '동기화 대기', 기본 2초, 이 기기에만 저장)
+const idleMs = () => Number(localStorage.getItem('writer.syncIdle')) || 2000;
+let lastTyped = 0;
+const typing = () => Date.now() - lastTyped < idleMs();
 export const sync = {
   status: () => status,
   onStatus(fn) { statusListeners.add(fn); fn(status); return () => statusListeners.delete(fn); },
@@ -300,10 +302,10 @@ export const sync = {
   },
 
   // 편집 후 몇 초 뒤에 몰아서 동기화
-  // 치는 동안엔 가만히 있다가, 마지막 입력 후 2초 동안 입력이 없으면 그때 한 번 올림
+  // 치는 동안엔 가만히 있다가, 마지막 입력 후 정한 시간(기본 2초) 동안 입력이 없으면 그때 한 번 올림
   soon(ms = 1500) {
     clearTimeout(timer);
-    const wait = Math.max(ms, IDLE - (Date.now() - lastTyped));
+    const wait = Math.max(ms, idleMs() - (Date.now() - lastTyped));
     timer = setTimeout(() => (typing() ? this.soon(0) : this.run()), wait);
   },
   typed() { lastTyped = Date.now(); },
