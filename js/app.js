@@ -977,7 +977,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.2.3';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -2199,7 +2199,7 @@ async function start() {
       interaction_required: '다시 로그인이 필요해요.', login_required: '다시 로그인이 필요해요.' }[back.error] || back.error;
     setTimeout(() => confirmBox('드라이브 연결 실패', why), 300);
   }
-  chat = initChat({
+  chat = initChat({ openMenu,
     isRepeatChar, openSettings, tools: aiTools,
     // 질문마다 같이 보내는 것: 지금 문서(본문·위치), 그 문서가 속한 책·폴더의 메모, 원고 전체 목록(제목·글자 수만)
     async getContext() {

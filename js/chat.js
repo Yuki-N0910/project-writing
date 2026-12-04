@@ -177,7 +177,7 @@ const swipe = (() => {
   };
 })();
 
-export function initChat({ getContext, insertAtCursor, openSettings, isRepeatChar, tools }) {
+export function initChat({ getContext, insertAtCursor, openSettings, isRepeatChar, tools, openMenu }) {
   const box = document.getElementById('chat-msgs');
   const input = document.getElementById('chat-input');
   const send = document.getElementById('chat-send');
@@ -190,19 +190,42 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     t.set = v => { t.raw = v; if (role === 'assistant') t.innerHTML = md(v); else t.textContent = v; };
     t.set(text);
     b.append(t);
-    // 말풍선을 길게 누르면 복사 (마크다운 기호는 빼고 보이는 글자 그대로)
+    // 말풍선을 길게 누르면 메뉴: 복사 (마크다운 기호는 빼고 보이는 글자 그대로) / 여기서 새 대화로 이어가기
+    const copy = () => {
+      copyText(role === 'assistant' ? t.innerText.replace(/\n{3,}/g, '\n\n').trim() : t.raw);
+      b.classList.add('copied'); setTimeout(() => b.classList.remove('copied'), 1100);
+    };
     longPress(b, {
       onArm: () => b.classList.add('armed'),
       onFire: () => {
         b.classList.remove('armed');
-        copyText(role === 'assistant' ? t.innerText.replace(/\n{3,}/g, '\n\n').trim() : t.raw);
-        b.classList.add('copied'); setTimeout(() => b.classList.remove('copied'), 1100);
+        if (!openMenu) return copy();
+        const idx = [...box.querySelectorAll('.msg')].indexOf(b);
+        openMenu(b, [
+          { label: '복사', run: copy },
+          busy || idx < 0 ? null : { label: '여기서 새 대화로 이어가기', run: () => branchAt(idx, role) },
+        ].filter(Boolean));
       },
     });
     box.append(b);
     box.scrollTop = box.scrollHeight;
     return t;
   };
+
+  // 대화 갈래: 이 말풍선까지의 대화를 복사해 새 대화를 열고 거기서 이어감 (원래 대화는 그대로)
+  //  - Claude 답에서: 그 답까지 가져감  - 내 질문에서: 그 질문 앞까지 가져가고, 질문은 입력칸에 넣어 고쳐 보낼 수 있게
+  function branchAt(i, role) {
+    const src = sessions.find(x => x.id === current); if (!src) return;
+    const upto = role === 'assistant' ? i + 1 : i;
+    const base = (src.title || '대화').replace(/ \(이어가기( \d+)?\)$/, '');
+    const n = sessions.filter(x => (x.title || '').startsWith(base + ' (이어가기')).length;
+    const s = { id: 's' + Date.now(), title: `${base} (이어가기${n ? ' ' + (n + 1) : ''})`, updatedAt: Date.now(), from: src.id,
+      messages: JSON.parse(JSON.stringify(history.slice(0, upto))) };
+    sessions.unshift(s); current = s.id; history = s.messages; saveSessions(s); render();
+    if (role === 'user') { input.value = src.messages[i]?.content || ''; autosize(); }
+    input.focus();
+    box.scrollTop = box.scrollHeight;
+  }
 
   const back = document.getElementById('chat-back'), titleEl = document.getElementById('chat-title');
   function render() {
