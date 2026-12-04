@@ -753,6 +753,7 @@ async function flush(seg) {
   }
   await store.setText(seg.id, text);
   seg.saved = text; // 마지막으로 기기에 저장한 글 (다른 기기 글과 합칠 때 기준)
+  if (seg.noteFor) store.notify('note-saved', seg.id); // 오른쪽 시놉시스에도 반영
   setSaveState('기기에 저장됨');
   updateCounts();
   sync.soon();
@@ -768,6 +769,7 @@ function select(id, { focusEditor = true } = {}) {
   renderTreeSoon();
   openEditor();
   if (id && store.get(id)?.type === 'doc') sync.checkOne(id); // 문서를 여는 순간 최신본 확인 시작
+  synopsis.load();
 }
 
 function openEditor() {
@@ -861,7 +863,7 @@ function updateCounts() {
 // 다른 기기에서 바뀐 문서가 지금 열려 있으면
 store.on(async (kind, id) => {
   if (kind === 'tree') {
-    renderTreeSoon();
+    renderTreeSoon(); synopsis.refresh();
     // 폴더 화면에 빈 메모 칸이 열려 있는데 다른 기기에서 만든 메모가 들어오면 바로 보여줌
     const d = ui.segs[0];
     if (d?.noteFor && !store.get(d.id) && !d.pending) { const m = store.noteOf(d.noteFor); if (m) { d.id = m.id; d.loaded = false; await loadSeg(d); d.onChange?.(); } }
@@ -871,6 +873,7 @@ store.on(async (kind, id) => {
   if (kind === 'icon') { const c = localStorage.getItem('writer.iconCustom'); if (c && !iconList().includes(c)) saveIconList([...iconList(), c]); applyIcon(); return; }
   if (kind === 'settings') { deployEtag = null; checkDeploy(); chat?.render(); return; }
   if (kind === 'project') { if (!projectName.isContentEditable) projectName.textContent = localStorage.getItem('writer.projectName') || '원고'; return; }
+  if (kind === 'remote' || kind === 'note-saved') synopsis.refresh(); // 오른쪽 시놉시스도 최신으로
   if (kind !== 'remote') return;
   const seg = ui.segs.find(s => s.id === id);
   if (!seg) return;
@@ -900,7 +903,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.14';
+const APP_VERSION = '1.1.15';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -927,6 +930,154 @@ async function connectDrive(silent = false) {
   await flushAll(); // 구글 화면으로 넘어가기 전에 쓰던 글 저장
   drive.connect(id, { silent });
 }
+
+/* ───────────── 오른쪽 사이드바 ─────────────
+   넓은 화면: 접으면 오른쪽 위 동그란 버튼으로 다시 열기 (기기마다 기억). 휴대폰: 오른쪽에서 밀려 나오는 서랍 */
+function setRside(open) {
+  if (narrow()) { document.body.classList.toggle('rside-open', open); if (open) document.body.classList.remove('side-open'); return; }
+  document.body.classList.toggle('rside-hidden', !open);
+  localStorage.setItem('writer.rsideHidden', open ? '0' : '1');
+}
+const rsideOpen = () => narrow() ? document.body.classList.contains('rside-open') : !document.body.classList.contains('rside-hidden');
+{
+  const pref = localStorage.getItem('writer.rsideHidden');
+  if (pref === '1' || (pref == null && innerWidth < 1100)) document.body.classList.add('rside-hidden');
+  $('#btn-rside-close').onclick = () => setRside(false);
+  $('#btn-rside').onclick = () => setRside(true);
+  $('#scrim').addEventListener('click', () => document.body.classList.remove('rside-open'));
+}
+
+/* ───────────── 탭(패널): Synopsis·AI ─────────────
+   좌우 사이드바에 위아래로 놓임. 머리줄을 끌면(손가락은 0.35초 누른 뒤) 순서를 바꾸거나 반대쪽 사이드바로 옮김. 배치는 기기마다 기억 */
+const panelEl = id => document.querySelector(`.panel[data-panel="${id}"]`);
+function updateDocks() {
+  const left = $('#dock-left');
+  document.body.classList.toggle('dock-left-open', !!left.querySelector('.panel:not(.folded)'));
+  localStorage.setItem('writer.panels', JSON.stringify({
+    left: [...left.querySelectorAll(':scope > .panel')].map(p => p.dataset.panel),
+    right: [...$('#dock-right').querySelectorAll(':scope > .panel')].map(p => p.dataset.panel) }));
+}
+let panelDrag = null, panelDragEnd = 0;
+function setupPanels() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('writer.panels') || 'null');
+    if (saved) {
+      const seen = new Set();
+      for (const side of ['right', 'left']) for (const id of saved[side] || []) {
+        const p = panelEl(id); if (!p || seen.has(id)) continue; seen.add(id);
+        $(side === 'left' ? '#dock-left' : '#dock-right').append(p);
+      }
+    }
+  } catch {}
+  // 접기: AI는 원래 접기 그대로, Synopsis도 같은 모양
+  const syn = $('#synopsis');
+  const foldSyn = f => { syn.classList.toggle('folded', f); syn.querySelector('.caret').classList.toggle('open', !f); localStorage.setItem('writer.synFolded', f ? '1' : ''); updateDocks(); };
+  foldSyn(localStorage.getItem('writer.synFolded') === '1');
+  $('#syn-fold').addEventListener('click', e => { if (Date.now() - panelDragEnd < 300) return; foldSyn(!syn.classList.contains('folded')); });
+  // 끌어서 놓은 직후의 클릭은 접기로 받지 않음
+  $('#chat-fold').addEventListener('click', e => { if (Date.now() - panelDragEnd < 300) { e.stopImmediatePropagation(); e.preventDefault(); return; } setTimeout(updateDocks); }, true);
+  updateDocks();
+}
+const panelLine = el('div', { class: 'drop-line', id: 'panel-line', hidden: '' }); document.body.append(panelLine);
+function panelTarget(x, y) {
+  // 손가락이 올라가 있는 사이드바의 탭 자리, 그 안에서 놓일 순서
+  for (const [dock, aside] of [[$('#dock-right'), $('#rside')], [$('#dock-left'), $('#sidebar')]]) {
+    const r = aside.getBoundingClientRect();
+    if (getComputedStyle(aside).visibility === 'hidden' || x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+    const items = [...dock.querySelectorAll(':scope > .panel')].filter(p => p !== panelDrag.el);
+    let i = items.findIndex(p => { const b = p.getBoundingClientRect(); return y < b.top + Math.min(b.height, 60) / 2; });
+    if (i < 0) i = items.length;
+    let lineY;
+    if (!items.length) lineY = dock.id === 'dock-left' ? $('#tree').getBoundingClientRect().bottom - 1 : dock.getBoundingClientRect().top + 1;
+    else lineY = i < items.length ? items[i].getBoundingClientRect().top : items[items.length - 1].getBoundingClientRect().bottom - 1;
+    return { dock, index: i, items, lineY, left: r.left + 8, width: r.width - 16 };
+  }
+  return null;
+}
+function startPanelDrag() {
+  const d = panelDrag, r = d.head.getBoundingClientRect();
+  d.on = true; d.ox = d.sx - r.left; d.oy = d.sy - r.top;
+  d.ghost = d.head.cloneNode(true); d.ghost.classList.add('panel-ghost'); d.ghost.removeAttribute('id');
+  d.ghost.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
+  d.ghost.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+  document.body.append(d.ghost); d.el.classList.add('drag-src'); document.body.classList.add('panel-dragging');
+  d.ghost.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.03)' }], { duration: 160, easing: 'cubic-bezier(.2,.9,.3,1)', fill: 'forwards' });
+  navigator.vibrate?.(8);
+}
+document.addEventListener('pointerdown', e => {
+  const head = e.target.closest('.panel-head'); if (!head || e.button > 0 || panelDrag) return;
+  if (e.target.closest('#chat-back, [contenteditable=true], input, textarea')) return;
+  panelDrag = { el: head.closest('.panel'), head, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, pid: e.pointerId, touch: e.pointerType === 'touch', on: false };
+  if (panelDrag.touch) panelDrag.timer = setTimeout(() => { if (panelDrag && !panelDrag.on) startPanelDrag(); }, 350);
+}, true);
+window.addEventListener('pointermove', e => {
+  const d = panelDrag; if (!d || e.pointerId !== d.pid) return;
+  d.x = e.clientX; d.y = e.clientY;
+  if (!d.on) {
+    const dist = Math.hypot(d.x - d.sx, d.y - d.sy);
+    if (d.touch) { if (dist > 8) { clearTimeout(d.timer); panelDrag = null; } return; }
+    if (dist < 6) return;
+    startPanelDrag();
+  }
+  d.ghost.style.left = (d.x - d.ox) + 'px'; d.ghost.style.top = (d.y - d.oy) + 'px';
+  d.tg = panelTarget(d.x, d.y);
+  panelLine.hidden = !d.tg;
+  if (d.tg) { panelLine.style.left = d.tg.left + 'px'; panelLine.style.width = d.tg.width + 'px'; panelLine.style.top = (d.tg.lineY - 1) + 'px'; }
+}, true);
+function endPanelDrag(cancel) {
+  const d = panelDrag; panelDrag = null; if (!d) return;
+  clearTimeout(d.timer); if (!d.on) return;
+  panelDragEnd = Date.now();
+  panelLine.hidden = true; document.body.classList.remove('panel-dragging'); d.el.classList.remove('drag-src');
+  d.ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120 }).onfinish = () => d.ghost.remove();
+  if (cancel || !d.tg) return;
+  d.tg.dock.insertBefore(d.el, d.tg.items[d.tg.index] || null);
+  updateDocks();
+}
+window.addEventListener('pointerup', e => { if (panelDrag && e.pointerId === panelDrag.pid) endPanelDrag(false); }, true);
+window.addEventListener('pointercancel', e => { if (panelDrag && e.pointerId === panelDrag.pid) endPanelDrag(true); }, true);
+document.addEventListener('touchmove', e => { if (panelDrag?.on) e.preventDefault(); }, { passive: false });
+
+/* ───────────── Synopsis: 지금 문서의 바로 위 폴더 시놉시스 (= 그 폴더의 메모) ─────────────
+   폴더1 > 폴더2 > 문서면 폴더2 것만. 폴더를 고르면 그 폴더 것. 오른쪽 탭에서 바로 고치고, 드라이브로 동기화 */
+const synopsis = (() => {
+  const ta = $('#syn-text'), label = $('#syn-folder'), empty = $('#syn-empty');
+  let folderId = null, timer = null, pending = false;
+  const folderFor = n => !n || n.deleted || n.note ? null : n.type === 'folder' ? n.id : n.parentId;
+  async function save() {
+    clearTimeout(timer); timer = null;
+    if (!pending || !folderId) { pending = false; return; }
+    pending = false;
+    const text = ta.value;
+    let m = store.noteOf(folderId);
+    if (!m) { if (!text) return; m = await store.createNote(folderId); }
+    await store.setText(m.id, text);
+    // 가운데에 같은 폴더 화면이 열려 있으면 그쪽 메모도 맞춤
+    const seg = ui.segs[0];
+    if (seg?.noteFor === folderId && !seg.pending && seg.loaded && seg.get() !== text) {
+      if (!store.get(seg.id)) seg.id = m.id;
+      seg.quiet = true; seg.replace(text); seg.quiet = false; seg.saved = text; seg.onChange?.();
+    }
+    sync.soon();
+  }
+  async function load() {
+    if (pending) await save();
+    folderId = folderFor(store.get(ui.selected));
+    const f = folderId ? store.get(folderId) : null;
+    label.textContent = f ? f.title : '';
+    ta.hidden = !f; empty.hidden = !!f;
+    if (!f) { ta.value = ''; return; }
+    const m = store.noteOf(f.id);
+    const t = m ? await store.getText(m.id) : '';
+    if (!pending) ta.value = t;
+  }
+  ta.addEventListener('input', () => { pending = true; sync.typed(); clearTimeout(timer); timer = setTimeout(save, 700); });
+  ta.addEventListener('blur', () => save());
+  ta.addEventListener('keydown', e => { if (isRepeatChar(e)) { e.preventDefault(); ta.setRangeText(e.key, ta.selectionStart, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input')); } });
+  // 다른 곳(다른 기기, 가운데 폴더 메모)에서 바뀌면 다시 읽음. 고치는 중이면 건너뜀
+  const refresh = () => { if (!pending && document.activeElement !== ta) load(); };
+  return { load, save, refresh };
+})();
 
 /* ───────────── AI 지침: 모든 AI 대화에 항상 맨 앞에 함께 보내는 공통 지침 (드라이브 'AI 지침.md') ───────────── */
 const DEFAULT_GUIDE = `# 퇴고 지침
@@ -1482,7 +1633,7 @@ for (const h of [document.getElementById('mh-left'), document.getElementById('mh
 /* ───────────── 크기 조절 (사이드바 폭, 목록/대화창 높이) ───────────── */
 // 손가락에 1:1로 붙어 움직이고, 한계를 넘으면 점점 덜 따라오다가(러버밴드) 놓으면 한계로 돌아간다.
 const rubber = (over, dim, c = 0.55) => (over * dim * c) / (dim + c * Math.abs(over));
-function makeResizer(handle, { axis, cssVar, key, def, min, max, target }) {
+function makeResizer(handle, { axis, cssVar, key, def, min, max, target, invert = false }) {
   const root = document.documentElement.style;
   const apply = v => root.setProperty(cssVar, Math.round(v) + 'px');
   const saved = Number(localStorage.getItem(key));
@@ -1500,7 +1651,7 @@ function makeResizer(handle, { axis, cssVar, key, def, min, max, target }) {
   handle.addEventListener('pointermove', e => {
     if (e.pointerId !== id) return;
     const d = (axis === 'x' ? e.clientX : e.clientY) - start;
-    let v = startSize + (axis === 'x' ? d : -d); // 대화창은 위로 끌면 커짐
+    let v = startSize + (axis === 'x' ? (invert ? -d : d) : -d); // 대화창은 위로, 오른쪽 사이드바는 왼쪽으로 끌면 커짐
     const lo = min(), hi = max();
     if (v < lo) v = lo - rubber(lo - v, 200); else if (v > hi) v = hi + rubber(v - hi, 200);
     cur = v; apply(v);
@@ -1526,7 +1677,10 @@ makeResizer($('#rz-chat'), { axis: 'y', cssVar: '--chat-h', key: 'writer.chatH',
   // 목록이 최소 140px은 남도록: 사이드바 높이 − 위 머리줄 − 아래 계정줄 − 140
   max: () => { const sb = document.getElementById('sidebar'), head = sb.querySelector('.side-head'), foot = sb.querySelector('.side-foot');
     return Math.max(140, sb.clientHeight - head.offsetHeight - foot.offsetHeight - 140); },
-  target: () => $('#chat') });
+  target: () => $('#dock-left') });
+makeResizer($('#rz-rside'), { axis: 'x', cssVar: '--rside-w', key: 'writer.rsideW', def: 300, invert: true,
+  min: () => 220, max: () => Math.max(240, Math.min(520, innerWidth - 560)), target: () => $('#rside') });
+setupPanels();
 
 /* ───────────── 아이패드: 편집 중 두 손가락 터치로 뜨는 편집 메뉴 막기 ───────────── */
 // 두 번째 손가락이 닿는 순간의 기본 동작을 막고, 그 직후 뜨려는 메뉴도 막는다. 한 손가락 스크롤·길게 누르기는 그대로.
@@ -1628,10 +1782,10 @@ addEventListener('keydown', e => {
       case 'KeyN': e.preventDefault(); { const [p, a] = insertionPoint(); newNode(e.shiftKey ? 'folder' : 'doc', p, a); } return; // ⌘N 새 문서, ⇧⌘N 새 폴더
       case 'KeyS': e.preventDefault(); flushAll().then(() => sync.run()); return;          // ⌘S 저장·동기화
       case 'Comma': e.preventDefault(); openSettings(); return;                              // ⌘, 설정
-      case 'Backslash': e.preventDefault(); toggleSidebar(); return;                  // ⌘\ 사이드바
+      case 'Backslash': e.preventDefault(); if (e.shiftKey) setRside(!rsideOpen()); else toggleSidebar(); return; // ⌘\ 사이드바, ⇧⌘\ 오른쪽 사이드바
       case 'BracketLeft': e.preventDefault(); stepDocument(-1); return;                      // ⌘[ 이전 문서
       case 'BracketRight': e.preventDefault(); stepDocument(1); return;                      // ⌘] 다음 문서
-      case 'KeyJ': e.preventDefault(); $('#chat-input').focus(); return;                     // ⌘J Claude에게 질문
+      case 'KeyJ': e.preventDefault(); if ($('#chat').closest('#rside') && !rsideOpen()) setRside(true); $('#chat-input').focus(); return;                     // ⌘J Claude에게 질문
       case 'Equal': e.preventDefault(); setFontSize(Number(localStorage.getItem('writer.fontSize') || 18) + 1); return; // ⌘+ 글자 크게
       case 'Minus': e.preventDefault(); setFontSize(Number(localStorage.getItem('writer.fontSize') || 18) - 1); return; // ⌘- 글자 작게
       case 'Digit0': e.preventDefault(); setFontSize(18); return;                            // ⌘0 기본 크기
@@ -1660,7 +1814,7 @@ addEventListener('keydown', e => {
 const KEY_GROUPS = [
   ['문서', [['새 문서', '⌘N'], ['새 폴더', '⇧⌘N'], ['저장·동기화', '⌘S'], ['이전 문서', '⌘['], ['다음 문서', '⌘]']]],
   ['편집', [['찾기·바꾸기', '⌘F'], ['다음 찾기', '⌘G'], ['이전 찾기', '⇧⌘G'], ['실행 취소', '⌘Z'], ['다시 실행', '⇧⌘Z']]],
-  ['보기', [['사이드바', '⌘\\'], ['글자 크게', '⌘+'], ['글자 작게', '⌘−'], ['글자 기본', '⌘0']]],
+  ['보기', [['사이드바', '⌘\\'], ['오른쪽 사이드바', '⇧⌘\\'], ['글자 크게', '⌘+'], ['글자 작게', '⌘−'], ['글자 기본', '⌘0']]],
   ['목록에서', [['이름 바꾸기', '↩'], ['휴지통으로', '⌫'], ['방금 지운 것 되돌리기', '⌘Z'], ['본문으로', '⇥']]],
   ['앱', [['AI에게 질문', '⌘J'], ['설정', '⌘,']]],
 ];

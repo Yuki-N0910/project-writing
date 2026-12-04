@@ -1,7 +1,7 @@
 :root {
   --bg: #1e1e1e; --side: #252526; --line: #333; --text: #e6e6e6; --muted: #8a8a8a;
   --accent: #4ea1ff; --sel: #37373d; --warn: #e5a14b; --bad: #f0716a; --ok: #6cc28a;
-  --tap: 40px; --bar-h: 48px; --side-w: 300px; --chat-h: 320px;
+  --tap: 40px; --bar-h: 48px; --side-w: 300px; --chat-h: 320px; --rside-w: 300px; --row-h: 30px;
   --font-size: 18px; --line-height: 1.85; --measure: 672px;
   --safe-top: env(safe-area-inset-top); --safe-bottom: max(env(safe-area-inset-bottom) - 18px, 2px); /* 아이패드 실측: 아래 안전 영역 20px → 2px만 남기고 바를 그만큼 내림 */
   color-scheme: dark;
@@ -33,7 +33,10 @@ html, body { overflow: hidden; overscroll-behavior: none; height: 100%; height: 
 body { position: fixed; inset: 0; width: 100%; }
 /* 상태바 아래 흐릿한 영역을 단색으로 덮음 */
 body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right: 0; height: var(--safe-top);
-  background: linear-gradient(to right, var(--side) 0 var(--side-w), var(--bg) var(--side-w)); pointer-events: none; }
+  background: linear-gradient(to right, var(--side) 0 var(--side-w), var(--bg) var(--side-w) calc(100% - var(--rside-w)), var(--side) calc(100% - var(--rside-w))); pointer-events: none; }
+body.rside-hidden::before { background: linear-gradient(to right, var(--side) 0 var(--side-w), var(--bg) var(--side-w)); }
+body.side-hidden.rside-hidden::before { background: var(--bg); }
+body.side-hidden:not(.rside-hidden)::before { background: linear-gradient(to right, var(--bg) calc(100% - var(--rside-w)), var(--side) calc(100% - var(--rside-w))); }
 @media (max-width: 759px) { body::before { background: var(--bg); } }
 
 #sidebar { position: relative; width: var(--side-w); flex: none; background: var(--side); border-right: 1px solid var(--line);
@@ -339,7 +342,8 @@ body.measuring, body.measuring * { cursor: col-resize !important; user-select: n
 /* 접힌 상태: 머리줄만 */
 #chat.folded { height: auto !important; flex: none; }
 #chat.folded #chat-msgs, #chat.folded .chat-input-row, #chat.folded .chat-back, #chat.folded .chat-title { display: none; }
-body.chat-folded #rz-chat { display: none; }
+/* 왼쪽 목록 아래 탭 자리: 탭이 없거나 모두 접혀 있으면 크기 조절 손잡이 숨김 */
+body:not(.dock-left-open) #rz-chat { display: none; }
 /* 사이드바를 접었을 때 아래 바에는 글자 수만 (설정·동기화 표시는 숨김) */
 @media (min-width: 760px) { body.side-hidden #bottombar #btn-settings, body.side-hidden #bottombar #sync-chip { display: none !important; } }
 
@@ -489,3 +493,59 @@ input[type=range], input[type=checkbox] { accent-color: var(--text); }
 /* AI가 원고를 찾아 읽는 동안 말풍선 아래 작은 상태 글 */
 .msg-status { font-size: 12px; color: var(--muted); margin-top: 4px; }
 .msg-status:empty { display: none; }
+
+/* ───── 1.1.15: 목록 줄 간격 (Scrivener처럼 조금 촘촘히) ───── */
+@media (pointer: coarse) { :root { --row-h: 34px; } }
+#tree .row { height: var(--row-h); }
+
+/* ───── 오른쪽 사이드바 ───── */
+#rside { position: relative; width: var(--rside-w); flex: none; background: var(--side); border-left: 1px solid var(--line);
+  display: flex; flex-direction: column; min-height: 0; padding-bottom: var(--safe-bottom, 0); }
+.rside-head { justify-content: flex-end; }
+#rz-rside { right: auto; left: -8px; }
+@media (pointer: coarse) { #rz-rside { left: -12px; } }
+@media (min-width: 760px) {
+  #rside { transition: margin-right 340ms cubic-bezier(.32, .72, 0, 1), visibility 0s linear 0s; }
+  body.rside-hidden #rside { margin-right: calc(-1 * var(--rside-w) - 1px); visibility: hidden; transition: margin-right 340ms cubic-bezier(.32, .72, 0, 1), visibility 0s linear 340ms; }
+  body.rside-hidden .side-float.right { display: grid; animation: float-in 220ms ease-out 140ms both; }
+}
+.side-float.right { left: auto; right: 14px; }
+@media (max-width: 759px) {
+  #rside { position: fixed; z-index: 40; top: 0; bottom: 0; right: 0; width: min(320px, 86vw); padding-top: var(--safe-top);
+    transform: translateX(102%); visibility: hidden; transition: transform 340ms cubic-bezier(.32, .72, 0, 1), visibility 0s linear 340ms; }
+  body.rside-open #rside { transform: none; visibility: visible; transition: transform 340ms cubic-bezier(.32, .72, 0, 1), visibility 0s; box-shadow: 0 0 40px rgba(0,0,0,.4); }
+  body.rside-open #scrim { opacity: 1; pointer-events: auto; }
+  body:not(.rside-open) .side-float.right { display: grid; }
+  #doc-head { padding-right: 64px; }
+}
+@media (prefers-reduced-motion: reduce) { #rside, body.rside-hidden #rside { transition-duration: 0s, 0s !important; } }
+
+/* ───── 탭(패널): 좌우 사이드바에 위아래로 놓임, 접으면 머리줄만 ───── */
+.dock { display: flex; flex-direction: column; min-height: 0; }
+#dock-right { flex: 1; }
+#dock-left { flex: none; height: var(--chat-h); }
+#dock-left:empty { display: none; }
+body:not(.dock-left-open) #dock-left { height: auto; }
+.dock > .panel { flex: 1 1 0; min-height: 0; height: auto; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+#dock-right > .panel:first-child { border-top: 0; }
+.dock > .panel.folded { flex: none; }
+.panel-head { cursor: default; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.panel.drag-src { opacity: .35; }
+.panel-ghost { position: fixed; z-index: 120; pointer-events: none; background: var(--side); border-radius: 8px; opacity: .96;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18), 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent); }
+body.panel-dragging, body.panel-dragging * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+
+/* Synopsis */
+.syn-folder { margin-left: auto; padding-right: 12px; min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.syn-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#syn-text { flex: 1; min-height: 0; width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--text);
+  font: inherit; font-size: 14px; line-height: 1.75; padding: 6px 16px 16px; }
+#syn-text::placeholder { color: var(--muted); opacity: .7; }
+.syn-empty { margin: 8px 16px; font-size: 13px; line-height: 1.6; color: var(--muted); }
+#synopsis.folded .syn-body { display: none; }
+.dock > #chat:not(.folded) { flex: 1 1 0; height: auto; }
+#dock-right > #chat:first-child { border-top: 0; }
+@media (max-width: 759px) {
+  body.side-open .side-float, body.rside-open .side-float { display: none !important; }
+}
+#dock-right > .panel:first-child { margin-top: -3px; }
