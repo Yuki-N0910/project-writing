@@ -77,9 +77,10 @@ export const store = {
     for (const n of nodes.values()) if (n.note && n.parentId === folderId && !n.deleted && (!best || (n.createdAt || 0) < (best.createdAt || 0))) best = n;
     return best;
   },
-  async createNote(folderId) {
+  // folderId가 null이면 프로젝트 맨 위의 메모 = 'AI 지침' (모든 AI 대화에 항상 함께 보냄)
+  async createNote(folderId, title = folderId == null ? 'AI 지침' : '폴더 메모') {
     const node = {
-      id: uid(), parentId: folderId, type: 'doc', note: true, title: '폴더 메모', origin: deviceName(), createdAt: Date.now(),
+      id: uid(), parentId: folderId ?? null, type: 'doc', note: true, title, origin: deviceName(), createdAt: Date.now(),
       order: 0, updatedAt: Date.now(), dirty: true, deleted: false, remoteId: null, remoteVersion: null, chars: 0, hasContent: true,
     };
     nodes.set(node.id, node);

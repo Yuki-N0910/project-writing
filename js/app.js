@@ -780,7 +780,17 @@ function openEditor() {
   $('#empty').hidden = true;
   $('#editor-wrap').scrollTop = 0;
 
-  if (n.type === 'doc') {
+  if (isGuide(n)) {
+    // AI 지침: 폴더 화면과 같은 모양 (제목·설명 한 줄 + 편집기)
+    ed.className = 'folder-page';
+    const head = el('div', { class: 'folder-head' },
+      el('div', { class: 'fh-title' }, svgEl(ICON_GUIDE, 'ico'), el('span', { text: 'AI 지침' })),
+      el('div', { class: 'fh-meta', text: '모든 AI 대화에 항상 함께 보내요 · 드라이브 "AI 지침.md"' }));
+    const seg = makeCmSeg(n); seg.el.classList.add('folder-note');
+    ui.segs = [seg];
+    ed.replaceChildren(head, seg.el);
+    loadSeg(seg).then(() => { if (!narrow() && ui.focusEditor !== false) seg.focus(); });
+  } else if (n.type === 'doc') {
     ed.className = 'single';
     const seg = makeCmSeg(n);
     ui.segs = [seg];
@@ -890,7 +900,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.13';
+const APP_VERSION = '1.1.14';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -916,6 +926,38 @@ async function connectDrive(silent = false) {
   if (!id) return openSettings();
   await flushAll(); // 구글 화면으로 넘어가기 전에 쓰던 글 저장
   drive.connect(id, { silent });
+}
+
+/* ───────────── AI 지침: 모든 AI 대화에 항상 맨 앞에 함께 보내는 공통 지침 (드라이브 'AI 지침.md') ───────────── */
+const DEFAULT_GUIDE = `# 퇴고 지침
+
+- 한 번 지적한 사항은 반복해서 지적하지 않는다.
+- 사용자가 지적을 반영하지 않고 다음 원고에도 남겨둔 부분은 사용자의 선택으로 받아들인다. 재차 수정하거나 설득하려 하지 않는다.
+- 사용자가 해당 사항을 다시 검토해 달라고 명시적으로 요청한 경우에만 다시 다룬다.
+
+## 원고 수정 절차
+
+사용자가 퇴고를 지시하면 다음 절차를 반드시 따른다.
+
+1. 지정한 원고와 수정 범위를 확인하고, 처음에 원고 본문 전체를 한 번 끝까지 읽어 맞춤법·띄어쓰기 오류를 확인한다.
+2. 수정에 들어가기 전에 GPT 채팅창에 변경할 목록을 기존 문자열 → 수정 문자열의 1:1 대응으로 전부 기재한다.
+3. Replace(찾기·바꾸기) 기능만 사용해 채팅창에 기재한 목록에 있는 항목만 수정한다. 목록 밖의 오류를 추가로 발견하면 먼저 채팅창에 추가 목록을 기재한 뒤 Replace로 수정한다.
+4. 원고 본문에 직접 입력하거나 붙여넣거나 전체를 덮어쓰지 않는다. 파일을 직접 수정하는 방식으로 우회하지 않는다.
+5. 이미 반영된 항목은 건너뛰고, 허용되는 표기는 임의로 바꾸지 않는다.
+6. 치환 후 전체 본문을 작업 직전 본문 및 지정한 치환 목록과 대조해, 지정한 변경 외에는 달라진 것이 없는지 확인한다.
+7. 프로젝트나 파일을 임의로 닫거나 재시작하지 않는다. 저장 명령을 보냈다는 사실만으로 저장 완료를 단정하지 않는다.
+8. Replace로 처리할 수 없으면 다른 방식으로 우회하지 않고 멈춰서 사용자에게 알린다.
+
+- 내용·표현·문장부호·문단·서식은 사용자가 별도로 지시하지 않는 한 건드리지 않는다.
+- 맞춤법·띄어쓰기만 요청받았다면 해당 범위만 수정한다.
+- 외래어 표기법 교정은 하지 않는다. 예: ‘스폰지 → 스펀지’, ‘자켓 → 재킷’은 수정 목록에 넣거나 변경하지 않고 원문 표기를 유지한다. 사용자가 외래어 표기 교정을 별도로 명시한 경우에만 진행한다.
+`;
+const isGuide = n => !!n && n.note && n.parentId == null;
+async function openGuide() {
+  await flushAll();
+  let g = store.noteOf(null);
+  if (!g) { g = await store.createNote(null); await store.setText(g.id, DEFAULT_GUIDE); sync.soon(); }
+  select(g.id);
 }
 
 /* ───────────── AI 도구: 원고 목록·읽기·찾기 ─────────────
@@ -1029,6 +1071,8 @@ function syncLabel() {
 }
 const isTouchDevice = () => /iPhone|iPad|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 // 설정 공용 조각
+const ICON_GUIDE = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5h6l3 3v10H5z"/><path d="M11 2.5v3h3M7.5 9h4M7.5 11.5h4"/></svg>';
+const ICON_CHEV = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4.5 11.5 9 7 13.5"/></svg>';
 const ICON_SAVE = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v9M5.5 8 9 11.5 12.5 8M3 13v1.5c0 .6.4 1 1 1h10c.6 0 1-.4 1-1V13"/></svg>';
 const ICON_OPEN = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11.5v-9M5.5 6 9 2.5 12.5 6M3 13v1.5c0 .6.4 1 1 1h10c.6 0 1-.4 1-1V13"/></svg>';
 function actRow(label, icon, run) {
@@ -1096,7 +1140,11 @@ async function openSettings() {
       el('h4', { text: '기기' }),
       row('이 기기 이름', devName),
       row('동기화 대기', idle),
-      row('AI 모델', model),
+    ),
+    el('div', { class: 'section' },
+      el('h4', { text: 'AI' }),
+      row('모델', model),
+      el('div', { class: 'act-list' }, actRow('AI 지침', ICON_CHEV, () => { done(); openGuide(); })),
     ),
     el('div', { class: 'section' },
       el('h4', { text: '백업' }),
@@ -1680,7 +1728,10 @@ async function start() {
     async getContext() {
       await flushAll();
       let out = '';
-      const n = store.get(ui.selected);
+      const g = store.noteOf(null);
+      const gt = g ? (await store.getText(g.id)).trim() : '';
+      if (gt) out += `\n\n작가의 공통 지침 (모든 작업에서 항상 따를 것):\n<지침>\n${gt.slice(0, 40000)}\n</지침>`;
+      const n = isGuide(store.get(ui.selected)) ? null : store.get(ui.selected);
       const outline = aiOutline(null, 400);
       out += `\n\n원고 전체 목록 (제목·글자 수·id, 본문은 read_document로 읽기):\n<목록>\n${outline}\n</목록>`;
       if (!n || n.deleted) return out;

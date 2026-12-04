@@ -15,7 +15,7 @@ function setStatus(state, detail = '') {
   statusListeners.forEach(fn => fn(status));
 }
 
-const fileName = n => (n.type === 'doc' ? `${n.title}.txt` : n.title);
+const fileName = n => (n.type !== 'doc' ? n.title : n.note && n.parentId == null ? `${n.title}.md` : `${n.title}.txt`); // AI 지침은 .md
 const stamp = () => new Date().toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 async function conflictCopy(local, remoteText, editor) {
@@ -79,7 +79,7 @@ async function pull(rootId) {
       local = {
         id: p.lid && !store.get(p.lid) ? p.lid : uid(), parentId: null,
         type: p.type === 'folder' ? 'folder' : 'doc',
-        title: p.type === 'folder' ? f.name : f.name.replace(/\.txt$/, ''),
+        title: p.type === 'folder' ? f.name : f.name.replace(/\.(txt|md)$/, ''),
         order: Number(p.order) || 0, updatedAt: Date.parse(f.modifiedTime) || Date.now(),
         origin: p.origin || '', createdAt: Number(p.created) || Date.parse(f.createdTime) || 0,
         dirty: false, deleted: false, remoteId: f.id, remoteVersion: f.version,
@@ -94,7 +94,7 @@ async function pull(rootId) {
     if (!local.createdAt) { local.createdAt = Number(p.created) || Date.parse(f.createdTime) || 0; if (local.createdAt) await store.applyRemote(local); }
     if (f.version === local.remoteVersion) continue;
     if (!local.dirty) {
-      local.title = local.type === 'folder' ? f.name : f.name.replace(/\.txt$/, '');
+      local.title = local.type === 'folder' ? f.name : f.name.replace(/\.(txt|md)$/, '');
       local.order = Number(p.order) || local.order;
       local.icon = p.icon || ''; local.color = p.color || ''; local.note = p.note === '1';
       await db.setMeta('btitle:' + local.id, local.title);
@@ -111,7 +111,7 @@ async function pull(rootId) {
         await resolve(local, remoteText, mine ?? '', p.editor);
       }
       // 제목: 내가 안 바꿨고 드라이브 쪽만 바뀌었으면 드라이브 제목을 받음
-      const remoteTitle = local.type === 'folder' ? f.name : f.name.replace(/\.txt$/, '');
+      const remoteTitle = local.type === 'folder' ? f.name : f.name.replace(/\.(txt|md)$/, '');
       if (remoteTitle !== local.title && local.title === (await db.getMeta('btitle:' + local.id))) { local.title = remoteTitle; await db.setMeta('btitle:' + local.id, remoteTitle); }
       local.remoteVersion = f.version;
       await store.applyRemote(local);
@@ -318,7 +318,7 @@ export const sync = {
       if (remoteText == null || f.version === n.remoteVersion) return; // 그사이 전체 동기화가 이미 받았으면 끝
       if (this.beforeRun) await this.beforeRun(); // 확인하는 사이 친 글자를 먼저 저장
       const p = f.appProperties || {};
-      const remoteTitle = f.name.replace(/\.txt$/, '');
+      const remoteTitle = f.name.replace(/\.(txt|md)$/, '');
       if (!n.dirty) {
         n.title = remoteTitle; await db.setMeta('btitle:' + n.id, remoteTitle);
         n.chars = Number(p.chars) || n.chars; n.remoteVersion = f.version; n.hasContent = true;
