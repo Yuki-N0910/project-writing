@@ -890,7 +890,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.12';
+const APP_VERSION = '1.1.13';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -917,6 +917,79 @@ async function connectDrive(silent = false) {
   await flushAll(); // 구글 화면으로 넘어가기 전에 쓰던 글 저장
   drive.connect(id, { silent });
 }
+
+/* ───────────── AI 도구: 원고 목록·읽기·찾기 ─────────────
+   AI가 필요한 문서만 골라 읽게 함 (전체를 매번 보내지 않아 빠르고 쌈). 모두 이 기기 안에서 실행됨 */
+function aiOutline(rootId, max = 1500) {
+  const lines = []; let more = 0;
+  const walk = (pid, depth) => {
+    for (const c of store.children(pid)) {
+      if (c.id === TRASH) continue;
+      if (lines.length >= max) { more++; continue; }
+      const kind = c.type === 'doc' ? '문서' : c.icon === 'book' ? '책' : '폴더';
+      const size = c.type === 'doc' ? `${fmt(c.chars || 0)}자` : `${fmt(store.folderChars(c.id))}자${store.noteOf(c.id) ? ', 메모 있음' : ''}`;
+      lines.push(`${'  '.repeat(depth)}[${kind}] ${c.title} (${size}, id ${c.id})`);
+      if (c.type === 'folder') walk(c.id, depth + 1);
+    }
+  };
+  walk(rootId, 0);
+  if (more) lines.push(`…외 ${fmt(more)}개 (list_documents에 folder_id를 주면 그 아래만 볼 수 있음)`);
+  return lines.join('\n') || '(비어 있음)';
+}
+const findNode = ({ id, title }) => {
+  if (id && store.get(id) && !store.get(id).deleted) return store.get(id);
+  if (!title) return null;
+  const all = store.all().filter(n => !n.deleted && !n.note && n.id !== TRASH);
+  const t = title.trim();
+  return all.find(n => n.title === t) || all.find(n => n.title.replace(/\s+/g, '') === t.replace(/\s+/g, '')) || all.find(n => n.title.includes(t)) || null;
+};
+const CHUNK = 40000;
+const aiTools = {
+  defs: [
+    { name: 'list_documents', description: '원고의 책·폴더·문서 구조를 봅니다. 각 항목의 제목, 글자 수, id가 나옵니다.',
+      input_schema: { type: 'object', properties: { folder_id: { type: 'string', description: '이 폴더 아래만 보기 (생략하면 전체)' } } } },
+    { name: 'read_document', description: '문서 본문을 읽습니다. 폴더나 책의 id를 주면 그 폴더의 메모(작가가 적은 설정·지침)를 읽습니다. 긴 문서는 4만 자씩 나눠 주며 offset으로 이어 읽습니다.',
+      input_schema: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string', description: 'id를 모를 때 제목' }, offset: { type: 'integer', description: '이어 읽을 위치(글자)' } } } },
+    { name: 'search', description: '원고 전체에서 단어나 문장을 찾아, 어느 문서 어디에 있는지 앞뒤 문맥과 함께 보여줍니다. 인물 첫 등장, 설정 확인, 표현 반복 확인에 씁니다.',
+      input_schema: { type: 'object', properties: { query: { type: 'string' }, folder_id: { type: 'string', description: '이 폴더 아래에서만 찾기 (생략하면 전체)' } }, required: ['query'] } },
+  ],
+  label(name, input) {
+    if (name === 'list_documents') return '원고 목록 보는 중…';
+    if (name === 'search') return `‘${input.query || ''}’ 찾는 중…`;
+    const n = findNode(input || {}); return `‘${n?.title || input?.title || '문서'}’ 읽는 중…`;
+  },
+  async run(name, input = {}) {
+    await flushAll();
+    if (name === 'list_documents') return aiOutline(input.folder_id && store.get(input.folder_id) ? input.folder_id : null);
+    if (name === 'read_document') {
+      const n = findNode(input);
+      if (!n) return '그 문서를 찾지 못했어요. list_documents로 id를 확인하세요.';
+      if (n.type === 'folder') {
+        const m = store.noteOf(n.id); const memo = m ? await store.getText(m.id) : '';
+        return `[${n.icon === 'book' ? '책' : '폴더'}] ${n.title} 의 메모:\n${memo.trim() || '(메모 없음)'}\n\n안의 항목:\n${aiOutline(n.id, 300)}`;
+      }
+      const text = await store.getText(n.id); const off = Math.max(0, input.offset || 0);
+      const part = text.slice(off, off + CHUNK);
+      const rest = text.length - (off + part.length);
+      return `[문서] ${n.title} (전체 ${fmt(text.length)}자, ${fmt(off)}자부터)\n${part}` + (rest > 0 ? `\n\n…(남은 ${fmt(rest)}자: offset=${off + part.length}로 이어 읽기)` : '');
+    }
+    if (name === 'search') {
+      const q = String(input.query || '').trim(); if (!q) return '찾을 말이 비어 있어요.';
+      const docs = store.descendantsDocs(input.folder_id && store.get(input.folder_id) ? input.folder_id : null);
+      const hits = []; let total = 0; const lq = q.toLowerCase();
+      for (const d of docs) {
+        const t = await store.getText(d.id); const lt = t.toLowerCase(); let i = lt.indexOf(lq);
+        while (i >= 0) {
+          total++;
+          if (hits.length < 40) hits.push(`- ${d.title} (id ${d.id}, ${fmt(i)}자 위치): …${t.slice(Math.max(0, i - 60), i + q.length + 60).replace(/\n+/g, ' ')}…`);
+          i = lt.indexOf(lq, i + q.length);
+        }
+      }
+      return total ? `‘${q}’ ${fmt(total)}곳${total > hits.length ? ` (앞의 ${hits.length}곳만 표시)` : ''}:\n${hits.join('\n')}` : `‘${q}’ 없음`;
+    }
+    return '모르는 도구예요.';
+  },
+};
 
 /* ───────────── 로그인 유지 ─────────────
    구글 토큰은 1시간짜리라, 앱을 열 때·앱으로 돌아올 때 만료됐으면 화면 없이 바로 다시 받아 옴(prompt=none).
@@ -1602,14 +1675,27 @@ async function start() {
     setTimeout(() => confirmBox('드라이브 연결 실패', why), 300);
   }
   chat = initChat({
-    isRepeatChar, openSettings,
+    isRepeatChar, openSettings, tools: aiTools,
+    // 질문마다 같이 보내는 것: 지금 문서(본문·위치), 그 문서가 속한 책·폴더의 메모, 원고 전체 목록(제목·글자 수만)
     async getContext() {
-      const n = store.get(ui.selected);
-      if (!n || n.deleted) return null;
       await flushAll();
-      let text = n.type === 'doc' ? (ui.segs[0]?.loaded ? ui.segs[0].get() : await store.getText(n.id)) : await store.exportPlainText(n.id);
-      if (text.length > 150000) text = text.slice(0, 150000) + '\n…(이하 생략)';
-      return { title: n.title, text };
+      let out = '';
+      const n = store.get(ui.selected);
+      const outline = aiOutline(null, 400);
+      out += `\n\n원고 전체 목록 (제목·글자 수·id, 본문은 read_document로 읽기):\n<목록>\n${outline}\n</목록>`;
+      if (!n || n.deleted) return out;
+      const chain = []; for (let p = store.get(n.parentId); p; p = store.get(p.parentId)) chain.unshift(p);
+      for (const f of [...chain, ...(n.type === 'folder' ? [n] : [])]) {
+        const m = store.noteOf(f.id); if (!m) continue;
+        const t = await store.getText(m.id); if (t.trim()) out += `\n\n"${f.title}"의 메모 (작가가 적어 둔 작품 지침·설정):\n<메모>\n${t.slice(0, 30000)}\n</메모>`;
+      }
+      const path = [...chain.map(f => f.title), n.title].join(' > ');
+      if (n.type === 'doc') {
+        let text = ui.segs[0]?.loaded && ui.segs[0].id === n.id ? ui.segs[0].get() : await store.getText(n.id);
+        if (text.length > 120000) text = text.slice(0, 120000) + '\n…(이하 생략, read_document로 이어 읽기)';
+        out += `\n\n지금 작가가 보고 있는 문서: ${path} (id ${n.id})\n<원고>\n${text}\n</원고>`;
+      } else out += `\n\n지금 작가가 보고 있는 것: 폴더 ${path} (id ${n.id}). 안의 문서는 필요할 때 read_document로 읽으세요.`;
+      return out;
     },
     insertAtCursor(t) {
       const seg = ui.focused || ui.segs[0];

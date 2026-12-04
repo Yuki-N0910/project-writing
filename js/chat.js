@@ -177,7 +177,7 @@ const swipe = (() => {
   };
 })();
 
-export function initChat({ getContext, insertAtCursor, openSettings, isRepeatChar }) {
+export function initChat({ getContext, insertAtCursor, openSettings, isRepeatChar, tools }) {
   const box = document.getElementById('chat-msgs');
   const input = document.getElementById('chat-input');
   const send = document.getElementById('chat-send');
@@ -255,6 +255,51 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     history.forEach(m => bubble(m.role, m.content));
   }
 
+  // Claude에게 보내고 답을 받음. AI가 도구(목록·읽기·찾기)를 쓰면 실행해서 결과를 돌려주고 이어서 답을 받음
+  async function callOnce(system, messages, out, state) {
+    const res = await fetch(API, {
+      method: 'POST', signal: busy.signal,
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': chatPrefs.key(),
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: JSON.stringify({ model: chatPrefs.model(), max_tokens: 4096, stream: true, system, messages, tools: tools?.defs || undefined }),
+    });
+    if (!res.ok) {
+      let msg = `오류 ${res.status}`;
+      try { msg += ': ' + ((await res.json()).error?.message || ''); } catch {}
+      if (res.status === 401) msg = 'API 키가 맞지 않아요. 설정에서 다시 확인해 주세요.';
+      throw new Error(msg);
+    }
+    const blocks = []; let stop = null;
+    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line.startsWith('data:')) continue;
+        let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
+        if (ev.type === 'error') throw new Error(ev.error?.message || '오류');
+        if (ev.type === 'content_block_start') blocks[ev.index] = ev.content_block.type === 'tool_use' ? { ...ev.content_block, json: '' } : { type: 'text', text: '' };
+        if (ev.type === 'content_block_delta') {
+          const b = blocks[ev.index]; if (!b) continue;
+          if (ev.delta.type === 'text_delta') { b.text += ev.delta.text; state.text += ev.delta.text; out.set(state.text); box.scrollTop = box.scrollHeight; }
+          if (ev.delta.type === 'input_json_delta') b.json += ev.delta.partial_json;
+        }
+        if (ev.type === 'message_delta' && ev.delta?.stop_reason) stop = ev.delta.stop_reason;
+      }
+    }
+    const content = blocks.filter(Boolean).map(b => b.type === 'tool_use'
+      ? { type: 'tool_use', id: b.id, name: b.name, input: (() => { try { return JSON.parse(b.json || '{}'); } catch { return {}; } })() }
+      : { type: 'text', text: b.text }).filter(b => b.type === 'tool_use' || b.text);
+    return { content, stop };
+  }
+
   async function ask() {
     const q = input.value.trim();
     if (!q || busy) return;
@@ -268,52 +313,39 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     history.push({ role: 'user', content: q }); saveHist();
     bubble('user', q);
     const out = bubble('assistant', '');
-    out.parentElement.classList.add('pending');
+    const wrap = out.parentElement; wrap.classList.add('pending');
+    const status = document.createElement('div'); status.className = 'msg-status'; wrap.append(status);
     const ctx = await getContext();
-    const system = '당신은 한국어로 소설을 쓰는 작가를 돕는 편집자입니다. 짧고 구체적으로 답하고, 고쳐 쓴 문장을 줄 때는 설명 없이 문장만 따로 주세요.' +
-      (ctx ? `\n\n지금 작가가 보고 있는 원고 "${ctx.title}":\n<원고>\n${ctx.text}\n</원고>` : '');
+    const system = '당신은 한국어로 소설을 쓰는 작가를 돕는 편집자입니다. 짧고 구체적으로 답하고, 고쳐 쓴 문장을 줄 때는 설명 없이 문장만 따로 주세요.\n' +
+      '작가의 원고 전체에 접근할 수 있습니다. 다른 화나 설정이 필요하면 "보이지 않는다"고 하지 말고 도구(list_documents, read_document, search)로 직접 찾아 읽으세요. 필요한 만큼만 읽으세요.' +
+      (ctx || '');
     busy = new AbortController();
     send.classList.add('busy'); send.title = '중지';
-    let text = '';
+    const state = { text: '' };
+    const msgs = history.slice(-20).map(m => ({ role: m.role, content: m.content }));
     try {
-      const res = await fetch(API, {
-        method: 'POST', signal: busy.signal,
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': chatPrefs.key(),
-          'anthropic-version': '2023-06-01',
-          'anthropic-dangerous-direct-browser-access': 'true',
-        },
-        body: JSON.stringify({ model: chatPrefs.model(), max_tokens: 4096, stream: true, system, messages: history.slice(-20) }),
-      });
-      if (!res.ok) {
-        let msg = `오류 ${res.status}`;
-        try { msg += ': ' + ((await res.json()).error?.message || ''); } catch {}
-        if (res.status === 401) msg = 'API 키가 맞지 않아요. 설정에서 다시 확인해 주세요.';
-        throw new Error(msg);
-      }
-      const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let i;
-        while ((i = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-          if (!line.startsWith('data:')) continue;
-          try {
-            const ev = JSON.parse(line.slice(5));
-            if (ev.type === 'content_block_delta' && ev.delta?.text) { text += ev.delta.text; out.set(text); box.scrollTop = box.scrollHeight; }
-            if (ev.type === 'error') throw new Error(ev.error?.message || '오류');
-          } catch (e) { if (e.message && !(e instanceof SyntaxError)) throw e; }
+      for (let round = 0; round < 10; round++) {
+        const { content, stop } = await callOnce(system, msgs, out, state);
+        const uses = content.filter(b => b.type === 'tool_use');
+        if (stop !== 'tool_use' || !uses.length || !tools) break;
+        msgs.push({ role: 'assistant', content });
+        const results = [];
+        for (const u of uses) {
+          status.textContent = tools.label(u.name, u.input);
+          let r; try { r = await tools.run(u.name, u.input); } catch (e) { r = '오류: ' + e.message; }
+          results.push({ type: 'tool_result', tool_use_id: u.id, content: String(r) });
         }
+        status.textContent = '';
+        msgs.push({ role: 'user', content: results });
+        if (state.text && !/\n$/.test(state.text)) { state.text += '\n\n'; }
       }
-      history.push({ role: 'assistant', content: text || '(빈 답변)' });
+      history.push({ role: 'assistant', content: state.text.trim() || '(빈 답변)' });
     } catch (e) {
-      if (e.name === 'AbortError') history.push({ role: 'assistant', content: text + ' (중지함)' });
-      else { out.set((text ? text + '\n\n' : '') + '⚠︎ ' + e.message); history.pop(); input.value = q; }
+      if (e.name === 'AbortError') history.push({ role: 'assistant', content: state.text + ' (중지함)' });
+      else { out.set((state.text ? state.text + '\n\n' : '') + '⚠︎ ' + e.message); history.pop(); input.value = q; }
     } finally {
-      out.parentElement.classList.remove('pending');
+      status.remove();
+      wrap.classList.remove('pending');
       if (history[history.length - 1]?.role === 'assistant') out.set(history[history.length - 1].content);
       saveHist(); busy = null; send.classList.remove('busy'); send.title = '보내기';
     }

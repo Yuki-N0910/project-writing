@@ -485,3 +485,7 @@ input[type=range], input[type=checkbox] { accent-color: var(--text); }
 :root[data-dim] { --text: #4a4a4a; }
 @media (prefers-color-scheme: dark) { :root[data-dim]:not([data-theme=light]) { --text: #9c9c9c; --muted: #5e5e5e; } }
 :root[data-dim][data-theme=dark], :root[data-dim][data-theme=black] { --text: #9c9c9c; --muted: #5e5e5e; }
+
+/* AI가 원고를 찾아 읽는 동안 말풍선 아래 작은 상태 글 */
+.msg-status { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.msg-status:empty { display: none; }
