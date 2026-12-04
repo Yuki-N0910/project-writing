@@ -554,3 +554,22 @@ body.panel-dragging, body.panel-dragging * { cursor: grabbing !important; user-s
 #rside .chat-input-row { box-sizing: border-box; align-items: center; min-height: calc(var(--bar-h) + var(--safe-bottom)); padding: 0 8px var(--safe-bottom); border-top: 1px solid var(--line); }
 #rside .chat-input-row #chat-input { margin: 0; padding-top: 6px; padding-bottom: 6px; }
 body.edge-left .side-float:not(.right), body.edge-right .side-float.right { display: none !important; }
+
+/* ───── 1.1.18: 넓은 화면의 사이드바 열기 버튼 — 평소엔 숨김, 마우스가 좌우 끝에 가면 화면 밖에서 커서 자리로 튀어나옴 ───── */
+@media (min-width: 760px) {
+  #btn-side, #btn-rside, body.side-hidden #btn-side, body.rside-hidden #btn-rside {
+    display: grid; left: 0; right: auto; top: 0; visibility: hidden; opacity: 0; pointer-events: none; animation: none;
+    border-radius: 50%; border: 1px solid var(--line); color: var(--muted);
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    -webkit-backdrop-filter: blur(12px) saturate(160%); backdrop-filter: blur(12px) saturate(160%);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, .08), 0 0 0 .5px rgba(0, 0, 0, .02);
+    transform: translate(var(--fx, -60px), var(--fy, 0px)) scale(var(--fs, .9)); transition: none; }
+  body #btn-side.peek, body #btn-rside.peek { visibility: visible; opacity: 1; pointer-events: auto; --fs: 1; }
+  /* 나올 때: 화면 밖에서 미끄러져 커서 자리에 멈춤 (튕김 없음). 들어갈 때: 같은 길로. 도중에 돌아오면 그 자리에서 다시 나옴 */
+  body #btn-side.anim, body #btn-rside.anim { transition: transform 260ms cubic-bezier(.32, .72, 0, 1), opacity 180ms ease-out, visibility 0s; }
+  body #btn-side.anim:not(.peek), body #btn-rside.anim:not(.peek) { transition: transform 240ms cubic-bezier(.32, .72, 0, 1), opacity 200ms ease-in 40ms, visibility 0s linear 240ms; }
+  body #btn-side.peek:active, body #btn-rside.peek:active { --fs: .94; }
+}
+@media (min-width: 760px) and (prefers-reduced-motion: reduce) {
+  body #btn-side.anim, body #btn-rside.anim, body #btn-side.anim:not(.peek), body #btn-rside.anim:not(.peek) { transition: opacity 160ms ease, visibility 0s linear 160ms; }
+}
