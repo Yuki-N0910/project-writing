@@ -553,3 +553,4 @@ body.panel-dragging, body.panel-dragging * { cursor: grabbing !important; user-s
 /* 오른쪽 사이드바 맨 아래 입력줄: 왼쪽 아래 줄·본문 아래 바와 같은 높이, 같은 선 */
 #rside .chat-input-row { box-sizing: border-box; align-items: center; min-height: calc(var(--bar-h) + var(--safe-bottom)); padding: 0 8px var(--safe-bottom); border-top: 1px solid var(--line); }
 #rside .chat-input-row #chat-input { margin: 0; padding-top: 6px; padding-bottom: 6px; }
+body.edge-left .side-float:not(.right), body.edge-right .side-float.right { display: none !important; }

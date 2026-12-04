@@ -903,7 +903,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.16';
+const APP_VERSION = '1.1.17';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1703,35 +1703,44 @@ $('#btn-side').onclick = toggleSidebar;
 $('#btn-side-close').onclick = toggleSidebar;
 $('#scrim').onclick = () => document.body.classList.remove('side-open');
 
-// 휴대폰: 화면 왼쪽 끝에서 오른쪽으로 쓸면 왼쪽 사이드바, 오른쪽 끝에서 왼쪽으로 쓸면 오른쪽 사이드바.
-// 서랍이 손가락을 그대로 따라오고, 놓을 때 40% 넘게 나왔거나 빠르게 쓸었으면 열림
+// 손가락: 화면 왼쪽 끝에서 오른쪽으로 쓸면 왼쪽 사이드바, 오른쪽 끝에서 왼쪽으로 쓸면 오른쪽 사이드바.
+// 휴대폰은 서랍이 덮으며 나오고, 아이패드처럼 넓은 화면은 사이드바가 본문을 밀며 나옴. 어느 쪽이든 손가락을 그대로 따라오고,
+// 놓을 때 40% 넘게 나왔거나 빠르게 쓸었으면 열림. 두 사이드바는 따로 열림
 {
   const EDGE = 24;
   let sw = null;
   const scrim = $('#scrim');
+  const isOpen = side => narrow()
+    ? document.body.classList.contains(side === 'left' ? 'side-open' : 'rside-open')
+    : !document.body.classList.contains(side === 'left' ? 'side-hidden' : 'rside-hidden');
   addEventListener('touchstart', e => {
-    if (!narrow() || e.touches.length !== 1 || panelDrag) return;
-    const b = document.body.classList;
-    if (b.contains('side-open') || b.contains('rside-open')) return;
+    if (e.touches.length !== 1 || panelDrag) return;
     const t = e.touches[0], side = t.clientX <= EDGE ? 'left' : t.clientX >= innerWidth - EDGE ? 'right' : null;
-    if (!side) return;
-    sw = { side, x0: t.clientX, y0: t.clientY, on: false, el: side === 'left' ? $('#sidebar') : $('#rside'), hist: [[t.clientX, performance.now()]] };
+    if (!side || isOpen(side)) return;
+    if (narrow() && (isOpen('left') || isOpen('right'))) return; // 휴대폰: 서랍이 이미 하나 열려 있으면 건너뜀
+    sw = { side, narrow: narrow(), x0: t.clientX, y0: t.clientY, on: false, el: side === 'left' ? $('#sidebar') : $('#rside'), hist: [[t.clientX, performance.now()]] };
   }, { passive: true });
   addEventListener('touchmove', e => {
     if (!sw) return;
     const t = e.touches[0], dx = t.clientX - sw.x0, dy = t.clientY - sw.y0;
     if (!sw.on) {
       if (Math.hypot(dx, dy) < 10) return;
-      // 가로로, 안쪽 방향으로 움직일 때만 서랍 끌기 (세로 스크롤은 그대로)
+      // 가로로, 안쪽 방향으로 움직일 때만 사이드바 끌기 (세로 스크롤은 그대로)
       if (Math.abs(dy) > Math.abs(dx) || (sw.side === 'left' ? dx <= 0 : dx >= 0)) { sw = null; return; }
       sw.on = true; sw.w = sw.el.getBoundingClientRect().width;
-      sw.el.style.transition = 'none'; sw.el.style.visibility = 'visible'; scrim.style.transition = 'none';
+      document.body.classList.add(sw.side === 'left' ? 'edge-left' : 'edge-right'); // 끄는 동안 그쪽 열기 버튼 숨김
+      sw.el.style.transition = 'none'; sw.el.style.visibility = 'visible';
+      if (sw.narrow) scrim.style.transition = 'none';
       document.activeElement?.blur?.();
     }
     e.preventDefault();
     const p = Math.max(0, Math.min(1, Math.abs(dx) / sw.w)); sw.p = p;
-    sw.el.style.transform = `translateX(${(sw.side === 'left' ? -1 : 1) * (1 - p) * 100}%)`;
-    scrim.style.opacity = p; 
+    if (sw.narrow) {
+      sw.el.style.transform = `translateX(${(sw.side === 'left' ? -1 : 1) * (1 - p) * 100}%)`;
+      scrim.style.opacity = p;
+    } else {
+      sw.el.style[sw.side === 'left' ? 'marginLeft' : 'marginRight'] = `${-(1 - p) * (sw.w + 1)}px`;
+    }
     sw.hist.push([t.clientX, performance.now()]); if (sw.hist.length > 5) sw.hist.shift();
   }, { passive: false });
   const end = () => {
@@ -1742,8 +1751,11 @@ $('#scrim').onclick = () => document.body.classList.remove('side-open');
     // 지금 위치에서 이어서 열리거나 닫히도록: 인라인 값을 지우는 순간 CSS 전환이 현재 위치에서 시작
     requestAnimationFrame(() => {
       s.el.style.transition = ''; scrim.style.transition = '';
-      document.body.classList.toggle(s.side === 'left' ? 'side-open' : 'rside-open', open);
-      s.el.style.transform = ''; s.el.style.visibility = ''; scrim.style.opacity = '';
+      if (s.narrow) document.body.classList.toggle(s.side === 'left' ? 'side-open' : 'rside-open', open);
+      else if (s.side === 'left') document.body.classList.toggle('side-hidden', !open);
+      else setRside(open);
+      document.body.classList.remove('edge-left', 'edge-right');
+      s.el.style.transform = ''; s.el.style.marginLeft = ''; s.el.style.marginRight = ''; s.el.style.visibility = ''; scrim.style.opacity = '';
     });
   };
   addEventListener('touchend', end); addEventListener('touchcancel', end);
