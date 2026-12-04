@@ -538,9 +538,9 @@ body.panel-dragging, body.panel-dragging * { cursor: grabbing !important; user-s
 /* Synopsis */
 .syn-folder { margin-left: auto; padding-right: 12px; min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
 .syn-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-#syn-text { flex: 1; min-height: 0; width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--text);
+#syn-text, #trt-text { flex: 1; min-height: 0; width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--text);
   font: inherit; font-size: 14px; line-height: 1.75; padding: 6px 16px 16px; }
-#syn-text::placeholder { color: var(--muted); opacity: .7; }
+#syn-text::placeholder, #trt-text::placeholder { color: var(--muted); opacity: .7; }
 .syn-empty { margin: 8px 16px; font-size: 13px; line-height: 1.6; color: var(--muted); }
 #synopsis.folded .syn-body { display: none; }
 .dock > #chat:not(.folded) { flex: 1 1 0; height: auto; }
@@ -575,3 +575,78 @@ body.edge-left .side-float:not(.right), body.edge-right .side-float.right { disp
 }
 .panel-rz { flex: none; z-index: 7; }
 #title[readonly] { cursor: default; caret-color: transparent; -webkit-user-select: none; user-select: none; }
+
+/* ───── 1.2.0: 사이드바 버튼은 왼쪽 머리줄에 둘 다. 열린 쪽은 칠해짐 (VS Code처럼) ───── */
+.pane-fill { fill: currentColor; stroke: none; opacity: 0; transition: opacity 160ms ease-out; }
+#btn-side-close .pane-fill { opacity: 1; } /* 왼쪽 버튼은 왼쪽 사이드바가 보일 때만 보이니 늘 칠함 */
+@media (min-width: 760px) { body:not(.rside-hidden) #btn-rside-toggle .pane-fill { opacity: 1; } }
+@media (max-width: 759px) { body.rside-open #btn-rside-toggle .pane-fill { opacity: 1; } }
+/* 오른쪽 사이드바 머리줄이 없어진 자리로 탭을 끌어올림: 첫 탭 머리줄 = 프로젝트 이름 줄 */
+#dock-right > .panel:first-child { margin-top: 30px; } /* 머리줄 가운데 = 프로젝트 이름 줄 가운데 (패드·맥 모두) */
+
+/* 탭 머리줄: 'Synopsis - 제목' 왼쪽, ⋯는 오른쪽 끝 */
+.panel-head .chat-fold { padding-right: 0; flex: none; }
+.panel-head .syn-folder { margin-left: 0; padding-right: 4px; flex: 1; max-width: none; font-size: 13px; color: var(--muted); opacity: .8; }
+.panel-head .chat-title { flex: 1; }
+#chat:not(.in-session) .chat-title { flex: 1; }
+.panel-more { margin-left: auto; flex: none; width: 32px; height: 32px; color: var(--muted); border-radius: 8px; }
+.panel-more svg { width: 16px; height: 16px; }
+.panel.folded .syn-body { display: none; }
+#chat.folded .panel-more { display: inline-grid; }
+/* ⋯ 메뉴: 체크 항목 */
+.menu .check-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.menu .check-item .check-ico { width: 16px; height: 16px; color: var(--muted); opacity: 0; }
+.menu .check-item.on .check-ico { opacity: 1; }
+.menu .check-item:disabled { opacity: .45; }
+
+/* 폴더 화면: 시놉시스와 트리트먼트 사이 구분선 (지울 수 없음) */
+.cm-trt-line { padding-top: 26px !important; padding-bottom: 8px !important; }
+.cm-trt-div { display: inline-flex; align-items: center; gap: 10px; width: 100%; vertical-align: middle; color: var(--muted); font-size: 12px; letter-spacing: .02em; user-select: none; -webkit-user-select: none; }
+.cm-trt-div::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.cm-trt-ph { color: var(--muted); opacity: .7; pointer-events: none; }
+
+/* ───── 1.2.0 설정: 기능별 묶음. 넓으면 두 칸, 좁으면 목록 → 세부 ───── */
+#modal.settings { width: min(460px, calc(100vw - 24px)); height: min(720px, 86dvh); max-height: none; overflow: hidden; }
+#modal.settings #modal-form { padding: 0; height: 100%; gap: 0; }
+.set-root { display: flex; height: 100%; min-height: 0; }
+.set-list, .set-detail { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 18px 16px 24px; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.set-list { flex: 1; }
+.set-detail { flex: 1; gap: 18px; }
+.set-root.wide .set-list { flex: 0 0 280px; border-right: 1px solid var(--line); }
+.set-root.wide .set-detail { background: var(--bg); padding: 18px 24px 28px; }
+#modal.settings:has(.set-root.wide) { width: min(920px, calc(100vw - 48px)); height: min(680px, 88dvh); }
+.set-head { padding: 2px 4px 0; }
+.set-detail-head { display: flex; align-items: center; gap: 4px; min-height: 32px; }
+.set-detail-head h3 { margin: 0 !important; font-size: 17px; }
+.set-back { margin-left: -8px; color: var(--muted); }
+/* 카드: 둥근 묶음, 줄 사이는 얇은 선. 색은 앱 그대로 (사이드바색 위에 본문색 카드) */
+.set-card { display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.set-root.wide .set-detail .set-card { background: var(--side); }
+.set-group { display: flex; flex-direction: column; gap: 6px; }
+.set-group h4 { padding: 0 4px; }
+.set-card > * + * { border-top: 1px solid var(--line); }
+.set-card > .row-set { padding: 4px 14px; min-height: 44px; }
+.set-card > .seg-btns { margin: 10px 12px; border-top: 0; }
+.set-card > .icon-grid { padding: 12px; }
+.set-card > button.act { min-height: 44px; padding: 0 14px; border: 0; border-radius: 0; background: none; text-align: left; font-size: 14px; color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.set-card > button.act + button.act { border-top: 1px solid var(--line); }
+#modal-form .set-card > label.row-set:has(input[type=text]), #modal-form .set-card > label.row-set:has(input[type=password]) { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 14px; font-size: 13px; color: var(--muted); }
+#modal-form .set-card > label.row-set input[type=text], #modal-form .set-card > label.row-set input[type=password] { width: 100%; flex: none; }
+/* 분류 목록 */
+.set-cats { padding: 0; }
+.set-cat { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 12px; border: 0; border-radius: 0; background: none; text-align: left; color: var(--text); }
+.set-cat.acct { min-height: 68px; }
+.set-root.wide .set-cats { background: none; border: 0; gap: 2px; }
+.set-root.wide .set-cats > * + * { border-top: 0; }
+.set-root.wide .set-cat { border-radius: 10px; }
+.set-root.wide .set-cat.on { background: var(--sel); }
+@media (hover: hover) and (pointer: fine) { .set-root.wide .set-cat:not(.on):hover { background: color-mix(in srgb, var(--sel) 55%, transparent); } }
+.set-cat:active { background: color-mix(in srgb, var(--sel) 70%, transparent); }
+.set-ico { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); background: color-mix(in srgb, var(--text) 7%, transparent); }
+.set-ico svg { width: 19px; height: 19px; }
+.set-avatar { width: 40px; height: 40px; font-size: 16px; display: grid; place-items: center; color: var(--muted); }
+.set-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.set-name { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set-sub { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set-chev { width: 16px; height: 16px; color: var(--muted); flex: none; }
+.set-cat .warn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); flex: none; }

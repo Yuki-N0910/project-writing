@@ -3,7 +3,7 @@ import { sync, merge3 } from './sync.js';
 import { drive, redirectUri } from './drive.js';
 import { initChat, chatPrefs, MODELS } from './chat.js';
 import { readScrivener } from './scriv.js';
-import { EditorView, EditorState, StateField, StateEffect, Decoration, keymap, drawSelection, history, historyKeymap, defaultKeymap, search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches } from './vendor-cm.js';
+import { EditorView, EditorState, StateField, StateEffect, Decoration, WidgetType, keymap, drawSelection, history, historyKeymap, defaultKeymap, search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches } from './vendor-cm.js';
 
 // 이 앱의 구글 OAuth 클라이언트 ID (공개돼도 되는 값). 기기마다 붙여넣지 않아도 되게 기본값으로 넣어둠.
 const DEFAULT_CLIENT_ID = '798038494695-7kgng1r128t78jqqk5017iji1tikh0af.apps.googleusercontent.com';
@@ -323,6 +323,7 @@ function modal(build) {
   return new Promise(resolve => {
     const d = $('#modal'); const f = $('#modal-form');
     const done = v => { d.close(); resolve(v); };
+    d.classList.remove('settings'); // 설정 창 모양은 설정에서만
     f.replaceChildren(...build(done).filter(x => x != null && x !== false)); // 빈 항목이 'null' 글자로 찍히지 않게
     d.onclose = () => resolve(undefined);
     // 창 바깥(어두운 배경)을 누르면 닫힘. 닫기·취소 버튼은 두지 않음
@@ -657,7 +658,56 @@ function flashRemote(seg, from, to) {
   chip.onclick = () => { chip.hidden = true; v.dispatch({ effects: [EditorView.scrollIntoView(from, { y: 'center' }), flashAdd.of([{ from, to: Math.min(to, v.state.doc.length) }])] }); clearTimeout(flashTimer); flashTimer = setTimeout(() => v.dispatch({ effects: flashClear.of(null) }), 1800); };
   clearTimeout(offTimer); offTimer = setTimeout(() => { chip.hidden = true; }, 8000);
 }
-function makeCmSeg(node) {
+// 폴더 메모 = 시놉시스 + ('-- 트리트먼트' 줄) + 트리트먼트. 트리트먼트가 비면 구분 줄도 없이 시놉시스만 저장
+const TRT_MARK = '-- 트리트먼트';
+function splitNote(raw) {
+  const m = /(^|\n)-- 트리트먼트[ \t]*(\n|$)/.exec(raw || '');
+  if (!m) return { syn: raw || '', trt: '' };
+  let syn = raw.slice(0, m.index + m[1].length);
+  syn = syn.endsWith('\n\n') ? syn.slice(0, -2) : syn.endsWith('\n') ? syn.slice(0, -1) : syn;
+  return { syn, trt: raw.slice(m.index + m[0].length) };
+}
+const joinNote = (syn, trt) => trt ? `${syn}\n\n${TRT_MARK}\n${trt}` : syn;
+const withMark = raw => { const { syn, trt } = splitNote(raw); return `${syn}\n${TRT_MARK}\n${trt}`; }; // 폴더 화면엔 늘 구분 줄 (사이 빈 줄 없이, 간격은 화면에서만)
+// 폴더 화면 편집기: 구분 줄은 '트리트먼트' 가로선으로 그리고, 지우거나 그 줄에 글을 쓸 수 없게 막음
+class TrtDivider extends WidgetType {
+  toDOM() { const d = document.createElement('span'); d.className = 'cm-trt-div'; d.append(Object.assign(document.createElement('span'), { textContent: '트리트먼트' })); return d; }
+  eq() { return true; }
+  ignoreEvent() { return false; }
+}
+class TrtPlaceholder extends WidgetType {
+  toDOM() { return Object.assign(document.createElement('span'), { className: 'cm-trt-ph', textContent: '트리트먼트를 적어봅시다' }); }
+  eq() { return true; }
+}
+const findMark = doc => { for (let i = 1; i <= doc.lines; i++) { const l = doc.line(i); if (l.text.replace(/[ \t]+$/, '') === TRT_MARK) return l; } return null; };
+const trtDeco = StateField.define({
+  create: st => buildTrtDeco(st.doc),
+  update: (d, tr) => tr.docChanged ? buildTrtDeco(tr.state.doc) : d,
+  provide: f => [EditorView.decorations.from(f), EditorView.atomicRanges.of(v => v.state.field(f))],
+});
+function buildTrtDeco(doc) {
+  const l = findMark(doc); if (!l) return Decoration.none;
+  const r = [Decoration.line({ class: 'cm-trt-line' }).range(l.from), Decoration.replace({ widget: new TrtDivider() }).range(l.from, l.to)];
+  if (!doc.sliceString(l.to + 1).trim()) r.push(Decoration.widget({ widget: new TrtPlaceholder(), side: 1 }).range(doc.length));
+  return Decoration.set(r, true);
+}
+// 구분선을 누르면 시놉시스 끝으로
+const trtClick = EditorView.domEventHandlers({ mousedown(e, view) {
+  if (!e.target.closest?.('.cm-trt-div, .cm-trt-line')) return false;
+  const l = findMark(view.state.doc); if (!l) return false;
+  e.preventDefault(); view.focus(); view.dispatch({ selection: { anchor: Math.max(0, l.from - 1) } }); return true;
+} });
+const trtGuard = EditorState.changeFilter.of(tr => {
+  if (!['input', 'delete', 'move'].some(t => tr.isUserEvent(t))) return true; // 다른 기기에서 받은 내용 등은 그대로
+  const l = findMark(tr.startState.doc); if (!l) return true;
+  let ok = true;
+  tr.changes.iterChanges((fa, ta) => {
+    if (ta > fa) { if (fa < l.to + 1 && ta > l.from - 1) ok = false; } // 구분 줄이나 그 앞뒤 줄바꿈을 지움
+    else if (fa >= l.from && fa <= l.to) ok = false;                  // 구분 줄 안에 글을 넣음
+  });
+  return ok;
+});
+function makeCmSeg(node, { treatment = false } = {}) {
   const host = el('div', { class: 'cm-host loading' });
   const seg = { id: node.id, el: host, timer: null, loaded: false, pending: false, single: true, view: null };
   const listener = EditorView.updateListener.of(u => {
@@ -685,18 +735,22 @@ function makeCmSeg(node) {
     view.dispatch({ changes: { from, to, insert: q }, selection: { anchor: from + 1 }, scrollIntoView: true, userEvent: 'input.type' });
     return true;
   });
-  const make = doc => EditorState.create({ doc, extensions: [repeatKeys, smartQuotes,
+  const make = doc => EditorState.create({ doc, extensions: [repeatKeys, smartQuotes, treatment ? [trtDeco, trtGuard, trtClick] : [],
     history(), drawSelection({ cursorBlinkRate: localStorage.getItem('writer.cursorBlink') === 'off' ? 0 : 1200 }), search({ top: true }), keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap]), flashField, EditorView.lineWrapping, cmTheme, listener, cmPhrases,
     EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', writingsuggestions: 'false' }),
   ] });
-  seg.view = new EditorView({ state: make(''), parent: host });
+  // 폴더 화면: 편집기엔 늘 구분 줄이 있고, 밖으로는(저장·비교) 트리트먼트가 비면 구분 줄 없는 글
+  const inDoc = v => treatment ? withMark(v) : v;
+  seg.view = new EditorView({ state: make(inDoc('')), parent: host });
   attachMouseControl(seg.view);
   seg.view.contentDOM.setAttribute('contenteditable', 'false');
-  seg.get = () => seg.view.state.doc.toString();
-  seg.set = v => { seg.settingValue = true; seg.view.setState(make(v)); seg.settingValue = false; seg.saved = v; };
+  const docText = () => seg.view.state.doc.toString();
+  seg.get = () => { const t = docText(); if (!treatment) return t; const { syn, trt } = splitNote(t); return joinNote(syn, trt); };
+  seg.set = v => { seg.settingValue = true; seg.view.setState(make(inDoc(v))); seg.settingValue = false; seg.saved = v; };
   // 바뀐 부분만 바꿔 끼움: 커서·되돌리기 기록이 유지됨 (다른 기기에서 받은 내용을 넣을 때)
   seg.replace = v => {
-    const cur = seg.get(); if (cur === v) return;
+    v = inDoc(v);
+    const cur = docText(); if (cur === v) return;
     let a = 0; const max = Math.min(cur.length, v.length);
     while (a < max && cur.charCodeAt(a) === v.charCodeAt(a)) a++;
     let b = 0; while (b < max - a && cur.charCodeAt(cur.length - 1 - b) === v.charCodeAt(v.length - 1 - b)) b++;
@@ -823,11 +877,11 @@ function openEditor() {
       el('div', { class: 'fh-meta', text: meta }));
     // 메모는 처음 쓸 때 만들어짐 (빈 폴더마다 파일이 생기지 않게)
     const note = store.noteOf(n.id);
-    const seg = makeCmSeg(note || { id: 'note-draft:' + n.id });
+    const seg = makeCmSeg(note || { id: 'note-draft:' + n.id }, { treatment: true });
     seg.noteFor = n.id; seg.el.classList.add('folder-note');
     ui.segs = [seg];
     ed.replaceChildren(head, seg.el);
-    const markEmpty = () => seg.el.classList.toggle('is-empty', !seg.get());
+    const markEmpty = () => seg.el.classList.toggle('is-empty', !splitNote(seg.get()).syn);
     seg.onChange = markEmpty;
     if (note) loadSeg(seg).then(markEmpty);
     else { seg.set(''); seg.loaded = true; seg.ready(); markEmpty(); }
@@ -923,7 +977,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.21';
+const APP_VERSION = '1.2.0';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -962,7 +1016,7 @@ const rsideOpen = () => narrow() ? document.body.classList.contains('rside-open'
 {
   const pref = localStorage.getItem('writer.rsideHidden');
   if (pref === '1' || (pref == null && innerWidth < 1100)) document.body.classList.add('rside-hidden');
-  $('#btn-rside-close').onclick = () => setRside(false);
+  $('#btn-rside-toggle').onclick = () => setRside(!rsideOpen()); // 왼쪽 머리줄의 오른쪽 사이드바 버튼: 열려 있으면 칠해짐
   $('#btn-rside').onclick = () => setRside(true);
   $('#scrim').addEventListener('click', () => document.body.classList.remove('rside-open'));
 }
@@ -993,7 +1047,7 @@ document.addEventListener('pointerdown', e => {
   // 아래쪽 탭들이 최소한 머리줄+조금은 보이게
   const below = [...dock.querySelectorAll(':scope > .panel')].slice([...dock.querySelectorAll(':scope > .panel')].indexOf(p) + 1);
   const reserve = below.reduce((a, q) => a + (q.classList.contains('folded') ? q.getBoundingClientRect().height : 120), 0);
-  const max = dock.getBoundingClientRect().height - reserve - [...dock.querySelectorAll(':scope > .panel')].slice(0, [...dock.querySelectorAll(':scope > .panel')].indexOf(p)).reduce((a, q) => a + q.getBoundingClientRect().height, 0);
+  const max = dock.getBoundingClientRect().bottom - p.getBoundingClientRect().top - reserve;
   rz.classList.add('dragging'); rz.setPointerCapture?.(e.pointerId); document.body.style.cursor = 'row-resize';
   p.style.flex = 'none';
   const move = ev => { p.style.height = Math.round(Math.max(100, Math.min(max, h0 + ev.clientY - y0))) + 'px'; };
@@ -1011,28 +1065,59 @@ function updateDocks() {
   document.body.classList.toggle('dock-left-open', !!left.querySelector('.panel:not(.folded)'));
   localStorage.setItem('writer.panels', JSON.stringify({
     left: [...left.querySelectorAll(':scope > .panel')].map(p => p.dataset.panel),
-    right: [...$('#dock-right').querySelectorAll(':scope > .panel')].map(p => p.dataset.panel) }));
+    right: [...$('#dock-right').querySelectorAll(':scope > .panel')].map(p => p.dataset.panel),
+    hidden: [...$('#panel-store').children].map(p => p.dataset.panel) }));
 }
 let panelDrag = null, panelDragEnd = 0;
 function setupPanels() {
   try {
-    const saved = JSON.parse(localStorage.getItem('writer.panels') || 'null');
-    if (saved) {
-      const seen = new Set();
-      for (const side of ['right', 'left']) for (const id of saved[side] || []) {
-        const p = panelEl(id); if (!p || seen.has(id)) continue; seen.add(id);
-        $(side === 'left' ? '#dock-left' : '#dock-right').append(p);
-      }
+    // 저장된 배치대로. 배치에 없는 탭(새로 생긴 Treatment 등)은 숨겨 두고 ⋯ 메뉴에서 꺼냄
+    const saved = JSON.parse(localStorage.getItem('writer.panels') || 'null') || { right: ['synopsis', 'ai'], left: [] };
+    const seen = new Set();
+    for (const side of ['right', 'left']) for (const id of saved[side] || []) {
+      const p = panelEl(id); if (!p || seen.has(id)) continue; seen.add(id);
+      $(side === 'left' ? '#dock-left' : '#dock-right').append(p);
     }
+    document.querySelectorAll('.panel').forEach(p => { if (!seen.has(p.dataset.panel)) $('#panel-store').append(p); });
+    if (!seen.size) $('#dock-right').append(panelEl('synopsis')); // 모두 숨겨진 채로 저장됐으면 하나는 보이게
   } catch {}
-  // 접기: AI는 원래 접기 그대로, Synopsis도 같은 모양
-  const syn = $('#synopsis');
-  const foldSyn = f => { syn.classList.toggle('folded', f); syn.querySelector('.caret').classList.toggle('open', !f); localStorage.setItem('writer.synFolded', f ? '1' : ''); updateDocks(); };
-  foldSyn(localStorage.getItem('writer.synFolded') === '1');
-  $('#syn-fold').addEventListener('click', e => { if (Date.now() - panelDragEnd < 300) return; foldSyn(!syn.classList.contains('folded')); });
+  // 접기: AI는 원래 접기 그대로, Synopsis·Treatment도 같은 모양
+  for (const [sec, btn, key] of [['#synopsis', '#syn-fold', 'writer.synFolded'], ['#treatment', '#trt-fold', 'writer.trtFolded']]) {
+    const p = $(sec);
+    const fold = f => { p.classList.toggle('folded', f); p.querySelector('.caret').classList.toggle('open', !f); localStorage.setItem(key, f ? '1' : ''); updateDocks(); };
+    fold(localStorage.getItem(key) === '1');
+    $(btn).addEventListener('click', () => { if (Date.now() - panelDragEnd < 300) return; fold(!p.classList.contains('folded')); });
+  }
+  // ⋯: 쓸 수 있는 탭 목록. 보이는 탭은 체크, 누르면 보이기/숨기기 (마지막 하나는 숨길 수 없음)
+  document.querySelectorAll('.panel-more').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); openPanelMenu(b); }));
   // 끌어서 놓은 직후의 클릭은 접기로 받지 않음
   $('#chat-fold').addEventListener('click', e => { if (Date.now() - panelDragEnd < 300) { e.stopImmediatePropagation(); e.preventDefault(); return; } setTimeout(updateDocks); }, true);
   updateDocks();
+}
+const PANEL_NAMES = [['synopsis', 'Synopsis'], ['treatment', 'Treatment'], ['ai', 'AI']];
+const ICON_CHECK = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 9.5 3.2 3L14 5.5"/></svg>';
+function openPanelMenu(btn) {
+  const here = btn.closest('.panel'), dock = here.parentElement;
+  const visible = id => panelEl(id).parentElement.id !== 'panel-store';
+  const shown = PANEL_NAMES.filter(([id]) => visible(id)).length;
+  openMenu(btn, PANEL_NAMES.map(([id, name]) => {
+    const on = visible(id);
+    const b = el('button', { type: 'button', class: 'check-item' + (on ? ' on' : '') }, el('span', { text: name }));
+    b.append(svgEl(ICON_CHECK, 'check-ico'));
+    if (on && shown === 1) { b.disabled = true; return b; }
+    b.onclick = () => {
+      closeMenu();
+      const p = panelEl(id);
+      if (on) $('#panel-store').append(p);
+      else {
+        // 정해진 순서(Synopsis → Treatment → AI)를 지켜 이 사이드바에 끼움
+        const order = PANEL_NAMES.map(x => x[0]);
+        const next = [...dock.querySelectorAll(':scope > .panel')].find(q => order.indexOf(q.dataset.panel) > order.indexOf(id));
+        dock.insertBefore(p, next || null); p.classList.remove('folded'); p.querySelector('.caret')?.classList.add('open'); if (id === 'synopsis') localStorage.setItem('writer.synFolded', ''); if (id === 'treatment') localStorage.setItem('writer.trtFolded', ''); if (id === 'ai') localStorage.setItem('writer.chatFolded', ''); }
+      updateDocks(); synopsis.load();
+    };
+    return b;
+  }));
 }
 const panelLine = el('div', { class: 'drop-line', id: 'panel-line', hidden: '' }); document.body.append(panelLine);
 function panelTarget(x, y) {
@@ -1094,18 +1179,21 @@ window.addEventListener('pointerup', e => { if (panelDrag && e.pointerId === pan
 window.addEventListener('pointercancel', e => { if (panelDrag && e.pointerId === panelDrag.pid) endPanelDrag(true); }, true);
 document.addEventListener('touchmove', e => { if (panelDrag?.on) e.preventDefault(); }, { passive: false });
 
-/* ───────────── Synopsis: 지금 문서의 바로 위 폴더 시놉시스 (= 그 폴더의 메모) ─────────────
-   폴더1 > 폴더2 > 문서면 폴더2 것만. 폴더를 고르면 그 폴더 것. 오른쪽 탭에서 바로 고치고, 드라이브로 동기화 */
-const synopsis = (() => {
-  const ta = $('#syn-text'), label = $('#syn-folder'), empty = $('#syn-empty');
+/* ───────────── Synopsis·Treatment: 지금 문서의 바로 위 폴더 메모 ─────────────
+   폴더 메모 한 파일에 위는 시놉시스, '-- 트리트먼트' 줄 아래는 트리트먼트. 탭마다 자기 부분만 고침.
+   폴더1 > 폴더2 > 문서면 폴더2 것만. 폴더를 고르면 그 폴더 것 */
+function notePanel({ ta, label, empty, part, name }) {
   let folderId = null, timer = null, pending = false;
   const folderFor = n => !n || n.deleted || n.note ? null : n.type === 'folder' ? n.id : n.parentId;
   async function save() {
     clearTimeout(timer); timer = null;
     if (!pending || !folderId) { pending = false; return; }
     pending = false;
-    const text = ta.value;
     let m = store.noteOf(folderId);
+    const cur = m ? await store.getText(m.id) : '';
+    const parts = splitNote(cur); parts[part] = ta.value;
+    const text = joinNote(parts.syn, parts.trt);
+    if (text === cur) return;
     if (!m) { if (!text) return; m = await store.createNote(folderId); }
     await store.setText(m.id, text);
     // 가운데에 같은 폴더 화면이 열려 있으면 그쪽 메모도 맞춤
@@ -1114,26 +1202,36 @@ const synopsis = (() => {
       if (!store.get(seg.id)) seg.id = m.id;
       seg.quiet = true; seg.replace(text); seg.quiet = false; seg.saved = text; seg.onChange?.();
     }
+    store.notify('note-saved', m.id); // 다른 탭(시놉시스↔트리트먼트)도 맞춤
     sync.soon();
   }
   async function load() {
     if (pending) await save();
     folderId = folderFor(store.get(ui.selected));
     const f = folderId ? store.get(folderId) : null;
-    label.textContent = f ? f.title : '';
+    label.textContent = f ? ` - ${f.title}` : '';
     ta.hidden = !f; empty.hidden = !!f;
     if (!f) { ta.value = ''; return; }
     const m = store.noteOf(f.id);
-    const t = m ? await store.getText(m.id) : '';
-    if (!pending) ta.value = t;
+    const t = m ? splitNote(await store.getText(m.id))[part] : '';
+    if (!pending && ta.value !== t) ta.value = t;
   }
   ta.addEventListener('input', () => { pending = true; sync.typed(); clearTimeout(timer); timer = setTimeout(save, 700); });
   ta.addEventListener('blur', () => save());
   ta.addEventListener('keydown', e => { if (isRepeatChar(e)) { e.preventDefault(); ta.setRangeText(e.key, ta.selectionStart, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input')); } });
-  // 다른 곳(다른 기기, 가운데 폴더 메모)에서 바뀌면 다시 읽음. 고치는 중이면 건너뜀
+  // 다른 곳(다른 기기, 가운데 폴더 메모, 옆 탭)에서 바뀌면 다시 읽음. 고치는 중이면 건너뜀
   const refresh = () => { if (!pending && document.activeElement !== ta) load(); };
   return { load, save, refresh };
-})();
+}
+const notePanels = [
+  notePanel({ ta: $('#syn-text'), label: $('#syn-folder'), empty: $('#syn-empty'), part: 'syn' }),
+  notePanel({ ta: $('#trt-text'), label: $('#trt-folder'), empty: $('#trt-empty'), part: 'trt' }),
+];
+const synopsis = {
+  load: () => Promise.all(notePanels.map(x => x.load())),
+  refresh: () => notePanels.forEach(x => x.refresh()),
+  save: () => Promise.all(notePanels.map(x => x.save())),
+};
 
 /* ───────────── AI 지침: 모든 AI 대화에 항상 맨 앞에 함께 보내는 공통 지침 (드라이브 'AI 지침.md') ───────────── */
 const DEFAULT_GUIDE = `# 퇴고 지침
@@ -1282,6 +1380,10 @@ const ICON_GUIDE = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" s
 const ICON_CHEV = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4.5 11.5 9 7 13.5"/></svg>';
 const ICON_SAVE = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v9M5.5 8 9 11.5 12.5 8M3 13v1.5c0 .6.4 1 1 1h10c.6 0 1-.4 1-1V13"/></svg>';
 const ICON_OPEN = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11.5v-9M5.5 6 9 2.5 12.5 6M3 13v1.5c0 .6.4 1 1 1h10c.6 0 1-.4 1-1V13"/></svg>';
+const ICON_SET_VIEW = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="11" rx="2"/><path d="M7 17.5h6M10 14.5v3"/></svg>';
+const ICON_SET_AI = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.8l1.6 4.1 4.1 1.6-4.1 1.6L10 14.2l-1.6-4.1-4.1-1.6 4.1-1.6zM15.5 13.5l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z"/></svg>';
+const ICON_SET_BACKUP = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="4" rx="1.2"/><path d="M4 7.5v7.3c0 .9.7 1.7 1.7 1.7h8.6c.9 0 1.7-.8 1.7-1.7V7.5M8 11h4"/></svg>';
+const ICON_SET_KEY = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="12.5" r="3.5"/><path d="m9.5 10 6.5-6.5M13.5 6l2 2M12 7.5l1.5 1.5"/></svg>';
 function actRow(label, icon, run) {
   const b = el('button', { type: 'button', class: 'act' }, el('span', { text: label }));
   b.append(svgEl(icon, 'act-ico')); b.onclick = run;
@@ -1326,51 +1428,78 @@ async function openSettings() {
   devName.value = deviceName();
   const row = (label, ctl, extra) => el(ctl.tagName === 'INPUT' ? 'label' : 'div', { class: 'row-set' + (ctl.classList.contains('seg-btns') ? ' stack' : '') }, el('span', { class: 'lbl' }, label, extra || null), ctl);
   const connected = drive.hasValidToken();
-  await modal(done => [
-    el('div', { class: 'modal-head' }, el('h3', { text: '설정' }), syncLabel(), el('span', { class: 'ver', text: `ver ${APP_VERSION}` })),
-    connected ? null : el('div', { class: 'section' },
-      el('button', { type: 'button', class: 'primary wide', text: '구글 드라이브 연결', onclick: () => { done(); connectDrive(false); } })),
-    el('div', { class: 'section' },
-      el('h4', { text: '화면' }),
-      el('div', { class: 'seg-row' }, themeButtons()),
-      row('글자 크기', size, sizeVal),
-      row('본문 폭', widthRange, widthVal),
-      row('줄 간격', lh),
-      row('글자 밝기', dim),
-      row('커서 깜빡임', blink),
-    ),
-    el('div', { class: 'section' },
-      el('h4', { text: '앱 아이콘' }),
-      iconPicker(),
-    ),
-    el('div', { class: 'section' },
-      el('h4', { text: '기기' }),
-      row('이 기기 이름', devName),
-      row('동기화 대기', idle),
-    ),
-    el('div', { class: 'section' },
-      el('h4', { text: 'AI' }),
-      row('모델', model),
-      el('div', { class: 'act-list' }, actRow('AI 지침', ICON_CHEV, () => { done(); openGuide(); })),
-    ),
-    el('div', { class: 'section' },
-      el('h4', { text: '백업' }),
+  // 기능별로 묶음. 넓은 화면(갤럭시 폴드7 펼친 화면 이상, 840px~)은 왼쪽 목록 + 오른쪽 세부 항목,
+  // 그보다 좁으면 목록만 보이고 누르면 세부 화면으로 (‹로 돌아옴). 아이콘은 모두 같은 회색 선 아이콘
+  let u = null; try { u = JSON.parse(localStorage.getItem('writer.user')); } catch {}
+  const s0 = sync.status();
+  const acctName = connected && u ? (u.displayName || u.emailAddress || '구글 계정') : '기기에만 저장 중';
+  const group = (title, ...rows) => el('div', { class: 'set-group' }, title ? el('h4', { text: title }) : null, el('div', { class: 'set-card' }, ...rows.filter(Boolean)));
+  const cats = [
+    { id: 'account', title: '계정·동기화', sub: [LABEL[s0.state], deviceName()].filter(Boolean).join(' · '), build: done => [
+      connected ? null : group('구글 드라이브', actRow('구글 드라이브 연결', ICON_CHEV, () => { done(); connectDrive(false); })),
+      group('이 기기', row('이 기기 이름', devName), row('동기화 대기', idle)),
+    ] },
+    { id: 'view', title: '화면', sub: '테마 · 글자 · 본문 폭 · 앱 아이콘', icon: ICON_SET_VIEW, build: () => [
+      group('테마', themeButtons()),
+      group('글자', row('글자 크기', size, sizeVal), row('줄 간격', lh), row('글자 밝기', dim)),
+      group('편집', row('본문 폭', widthRange, widthVal), row('커서 깜빡임', blink)),
+      group('앱 아이콘', iconPicker()),
+    ] },
+    { id: 'ai', title: 'AI', sub: '모델 · AI 지침', icon: ICON_SET_AI, build: done => [
+      group('모델', model),
+      group('지침', actRow('AI 지침', ICON_CHEV, () => { done(); openGuide(); })),
+    ] },
+    { id: 'backup', title: '백업', sub: '저장 · 복원' + (isTouchDevice() ? '' : ' · Scrivener'), icon: ICON_SET_BACKUP, build: done => [
       // 한 줄씩: 이름 왼쪽, 오른쪽엔 회색 선 아이콘(내려받기 / 올리기). 색 있는 버튼 없음
-      el('div', { class: 'act-list' },
+      group('백업 파일',
         actRow('백업 파일 저장', ICON_SAVE, async () => { await flushAll(); download(`글쓰기 백업 ${today()}.json`, JSON.stringify(await store.exportBackup()), 'application/json'); }),
-        actRow('백업 파일 복원', ICON_OPEN, () => { done(); $('#file-import').click(); }),
-        // 맥에서만: .scriv 폴더를 그대로 고름 (아이패드·아이폰에서는 줄 자체가 없음)
-        isTouchDevice() ? null : actRow('Scrivener 가져오기', ICON_OPEN, () => { done(); $('#scriv-dir').click(); }),
-      ),
-    ),
-    // 키와 토큰: 드라이브 '앱 설정.json'으로 자동으로 들어오니 평소엔 접어 둠
-    el('details', { class: 'section keys-fold' },
-      el('summary', {}, el('span', { text: '연결 키' }), deployTokenBad ? el('span', { class: 'warn-dot', title: 'GitHub 토큰이 맞지 않아요' }) : null),
-      row('구글 OAuth 클라이언트 ID', field('writer.clientId', { placeholder: '…apps.googleusercontent.com' })),
-      row('GitHub 읽기 토큰', field('writer.ghToken', { type: 'password', placeholder: 'github_pat_…', shared: true, onSave: () => { deployEtag = null; deployTokenBad = false; } })),
-      row('Anthropic API 키', field('writer.apiKey', { type: 'password', placeholder: 'sk-ant-…', shared: true, onSave: () => chat?.render() })),
-    ),
-  ]);
+        actRow('백업 파일 복원', ICON_OPEN, () => { done(); $('#file-import').click(); })),
+      // 맥에서만: .scriv 폴더를 그대로 고름 (아이패드·아이폰에서는 줄 자체가 없음)
+      isTouchDevice() ? null : group('가져오기', actRow('Scrivener 가져오기', ICON_OPEN, () => { done(); $('#scriv-dir').click(); })),
+    ] },
+    // 키와 토큰: 드라이브 '앱 설정.json'으로 자동으로 들어오니 평소엔 들어갈 일이 거의 없음
+    { id: 'keys', title: '연결 키', sub: '구글 · GitHub · Anthropic', icon: ICON_SET_KEY, warn: deployTokenBad, build: () => [
+      group(null,
+        row('구글 OAuth 클라이언트 ID', field('writer.clientId', { placeholder: '…apps.googleusercontent.com' })),
+        row('GitHub 읽기 토큰', field('writer.ghToken', { type: 'password', placeholder: 'github_pat_…', shared: true, onSave: () => { deployEtag = null; deployTokenBad = false; } })),
+        row('Anthropic API 키', field('writer.apiKey', { type: 'password', placeholder: 'sk-ant-…', shared: true, onSave: () => chat?.render() }))),
+    ] },
+  ];
+  const wideMq = matchMedia('(min-width: 840px)');
+  let cur = wideMq.matches ? 'view' : null, root = null, doneFn = null, built = {};
+  // 세부 내용은 한 번만 만들어 둠 (입력 중인 값·슬라이더가 화면 전환에도 그대로)
+  const detail = c => built[c.id] ||= c.build(doneFn).filter(Boolean);
+  const catBtn = c => {
+    const ico = c.id === 'account'
+      ? el('span', { class: 'avatar set-avatar', text: connected && u ? (u.photoLink ? '' : (u.displayName || '?').slice(0, 1)) : '☁︎' })
+      : el('span', { class: 'set-ico' }, svgEl(c.icon));
+    if (c.id === 'account' && connected && u?.photoLink) ico.style.backgroundImage = `url("${u.photoLink.replace(/"/g, '')}")`;
+    const b = el('button', { type: 'button', class: 'set-cat' + (c.id === cur ? ' on' : '') + (c.id === 'account' ? ' acct' : ''), 'data-cat': c.id },
+      ico, el('span', { class: 'set-txt' }, el('span', { class: 'set-name', text: c.id === 'account' ? acctName : c.title }), el('span', { class: 'set-sub', text: c.sub })),
+      c.warn ? el('span', { class: 'warn-dot', title: 'GitHub 토큰이 맞지 않아요' }) : null,
+      wideMq.matches ? null : svgEl(ICON_CHEV, 'set-chev'));
+    b.onclick = () => { cur = c.id; render(); };
+    return b;
+  };
+  const head = () => el('div', { class: 'modal-head set-head' }, el('h3', { text: '설정' }), el('span', { class: 'ver', text: `ver ${APP_VERSION}` }));
+  function render() {
+    const wide = wideMq.matches;
+    root.classList.toggle('wide', wide);
+    const list = () => el('div', { class: 'set-list' }, head(),
+      el('div', { class: 'set-card set-cats' }, catBtn(cats[0])),
+      el('div', { class: 'set-card set-cats' }, ...cats.slice(1).map(catBtn)));
+    const c = cats.find(x => x.id === cur);
+    const pane = () => el('div', { class: 'set-detail' },
+      el('div', { class: 'set-detail-head' },
+        wide ? null : el('button', { type: 'button', class: 'icon set-back', 'aria-label': '설정 목록으로', onclick: () => { cur = null; render(); } }, svgEl('<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5 6.5 10l5.5 5.5"/></svg>')),
+        el('h3', { text: c.title })),
+      ...detail(c));
+    root.replaceChildren(...(wide ? [list(), pane()] : c ? [pane()] : [list()]));
+  }
+  const onMq = () => { if (wideMq.matches && !cur) cur = 'view'; render(); };
+  wideMq.addEventListener('change', onMq);
+  await modal(done => { $('#modal').classList.add('settings'); doneFn = done; root = el('div', { class: 'set-root' }); render(); return [root]; });
+  wideMq.removeEventListener('change', onMq);
 }
 $('#btn-settings').onclick = openSettings;
 $('#account').onclick = async () => {
