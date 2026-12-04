@@ -903,7 +903,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.18';
+const APP_VERSION = '1.1.19';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1762,35 +1762,30 @@ $('#scrim').onclick = () => document.body.classList.remove('side-open');
 }
 
 // 넓은 화면 + 마우스(트랙패드): 사이드바가 닫혀 있으면 열기 버튼은 숨어 있다가, 마우스가 그쪽 끝 가까이 가면
-// 화면 밖에서 미끄러져 나와 커서가 있는 바로 그 자리에 멈춤. 나와 있는 동안은 커서를 따라가고, 멀어지면 0.3초 뒤 같은 길로 들어감
+// 화면 밖에서 미끄러져 나와 화면 세로 가운데 자리에 멈춤 (마우스를 따라가지 않음). 멀어지면 0.3초 뒤 같은 길로 들어감
 {
   const ZONE = 56, KEEP = 88;
   const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const peeks = ['left', 'right'].map(side => ({ side, el: side === 'left' ? $('#btn-side') : $('#btn-rside'), on: false, timer: 0, animT: 0 }));
   const closedSide = side => !document.body.classList.contains(side === 'left' ? 'side-hidden' : 'rside-hidden') ? false : true;
-  const place = (p, x, y) => {
-    const r = p.el.offsetWidth / 2 || 20;
-    const cx = p.side === 'left' ? Math.max(r + 4, x) : Math.min(innerWidth - r - 4, x);
-    const cy = Math.max(r + 4, Math.min(innerHeight - r - 4, y));
-    p.el.style.setProperty('--fx', `${cx - r}px`); p.el.style.setProperty('--fy', `${cy - r}px`);
-    p.y = cy - r;
+  // 자리는 늘 같음: 화면 세로 가운데, 가장자리에서 14px 안쪽 (마우스를 따라가지 않음)
+  const place = p => {
+    const w = p.el.offsetWidth || 40;
+    p.el.style.setProperty('--fx', `${p.side === 'left' ? 14 : innerWidth - 14 - w}px`);
+    p.el.style.setProperty('--fy', `${Math.round(innerHeight / 2 - w / 2)}px`);
   };
   const offX = p => p.side === 'left' ? -(p.el.offsetWidth + 12) : innerWidth + 12;
   function show(p, x, y) {
     clearTimeout(p.timer); p.timer = 0;
-    if (p.on) { place(p, x, y); return; }
+    if (p.on) return;
     p.on = true;
-    if (!p.el.classList.contains('anim') || !p.el.classList.contains('peek')) {
-      // 화면 밖(같은 높이)에서 시작 — 이미 들어가는 중이면 지금 자리에서 바로 방향을 바꿈
-      if (!p.el.classList.contains('anim')) {
-        const r = p.el.offsetWidth / 2 || 20;
-        p.el.style.setProperty('--fy', `${Math.max(r + 4, Math.min(innerHeight - r - 4, y)) - r}px`);
-        p.el.style.setProperty('--fx', reduce() ? `${(p.side === 'left' ? Math.max(r + 4, x) : Math.min(innerWidth - r - 4, x)) - r}px` : `${offX(p)}px`);
-        p.el.getBoundingClientRect();
-      }
+    // 화면 밖(같은 높이)에서 시작 — 이미 들어가는 중이면 지금 자리에서 바로 방향을 바꿈
+    if (!p.el.classList.contains('anim')) {
+      place(p); if (!reduce()) p.el.style.setProperty('--fx', `${offX(p)}px`);
+      p.el.getBoundingClientRect();
     }
-    p.el.classList.add('anim', 'peek'); place(p, x, y);
-    clearTimeout(p.animT); p.animT = setTimeout(() => { if (p.on) p.el.classList.remove('anim'); }, 280); // 다 나온 뒤엔 커서를 바로 따라감
+    p.el.classList.add('anim', 'peek'); place(p);
+    clearTimeout(p.animT); p.animT = setTimeout(() => { if (p.on) p.el.classList.remove('anim'); }, 560);
   }
   function hide(p, now) {
     clearTimeout(p.timer); p.timer = 0; if (!p.on) return;
@@ -1798,7 +1793,7 @@ $('#scrim').onclick = () => document.body.classList.remove('side-open');
     if (now) { p.el.classList.remove('anim', 'peek'); return; }
     p.el.classList.add('anim'); p.el.classList.remove('peek');
     if (!reduce()) p.el.style.setProperty('--fx', `${offX(p)}px`);
-    p.animT = setTimeout(() => { if (!p.on) p.el.classList.remove('anim'); }, 300);
+    p.animT = setTimeout(() => { if (!p.on) p.el.classList.remove('anim'); }, 560);
   }
   addEventListener('pointermove', e => {
     if (e.pointerType === 'touch' || narrow()) { peeks.forEach(p => hide(p, true)); return; }
@@ -1806,7 +1801,7 @@ $('#scrim').onclick = () => document.body.classList.remove('side-open');
       if (!closedSide(p.side)) { hide(p, true); continue; }
       const d = p.side === 'left' ? e.clientX : innerWidth - e.clientX;
       if (d <= ZONE && !e.buttons && !panelDrag) show(p, e.clientX, e.clientY);
-      else if (p.on && d <= KEEP) place(p, e.clientX, e.clientY);
+      else if (p.on && d <= KEEP) { clearTimeout(p.timer); p.timer = 0; }
       else if (p.on && !p.timer) p.timer = setTimeout(() => hide(p), 300);
     }
   }, { passive: true });

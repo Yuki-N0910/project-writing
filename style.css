@@ -565,11 +565,11 @@ body.edge-left .side-float:not(.right), body.edge-right .side-float.right { disp
     box-shadow: 0 2px 10px rgba(0, 0, 0, .08), 0 0 0 .5px rgba(0, 0, 0, .02);
     transform: translate(var(--fx, -60px), var(--fy, 0px)) scale(var(--fs, .9)); transition: none; }
   body #btn-side.peek, body #btn-rside.peek { visibility: visible; opacity: 1; pointer-events: auto; --fs: 1; }
-  /* 나올 때: 화면 밖에서 미끄러져 커서 자리에 멈춤 (튕김 없음). 들어갈 때: 같은 길로. 도중에 돌아오면 그 자리에서 다시 나옴 */
-  body #btn-side.anim, body #btn-rside.anim { transition: transform 260ms cubic-bezier(.32, .72, 0, 1), opacity 180ms ease-out, visibility 0s; }
-  body #btn-side.anim:not(.peek), body #btn-rside.anim:not(.peek) { transition: transform 240ms cubic-bezier(.32, .72, 0, 1), opacity 200ms ease-in 40ms, visibility 0s linear 240ms; }
+  /* 나올 때: 화면 밖에서 미끄러져 세로 가운데 자리에 멈춤 (튕김 없음). 들어갈 때: 같은 길로. 도중에 돌아오면 그 자리에서 다시 나옴 */
+  body #btn-side.anim, body #btn-rside.anim { transition: transform 520ms cubic-bezier(.32, .72, 0, 1), opacity 360ms ease-out, visibility 0s; }
+  body #btn-side.anim:not(.peek), body #btn-rside.anim:not(.peek) { transition: transform 480ms cubic-bezier(.32, .72, 0, 1), opacity 400ms ease-in 80ms, visibility 0s linear 480ms; }
   body #btn-side.peek:active, body #btn-rside.peek:active { --fs: .94; }
 }
 @media (min-width: 760px) and (prefers-reduced-motion: reduce) {
-  body #btn-side.anim, body #btn-rside.anim, body #btn-side.anim:not(.peek), body #btn-rside.anim:not(.peek) { transition: opacity 160ms ease, visibility 0s linear 160ms; }
+  body #btn-side.anim, body #btn-rside.anim, body #btn-side.anim:not(.peek), body #btn-rside.anim:not(.peek) { transition: opacity 320ms ease, visibility 0s linear 320ms; }
 }
