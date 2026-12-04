@@ -466,7 +466,7 @@ input[type=range], input[type=checkbox] { accent-color: var(--text); }
 .fh-title .ico svg { width: 21px; height: 21px; }
 .fh-meta { margin-top: 6px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .folder-note { flex: 1; min-height: 0; position: relative; }
-.folder-note.is-empty::before { content: '이 폴더에 대한 메모'; position: absolute; left: 0; top: 4px; color: var(--muted); opacity: .7; pointer-events: none; font-size: var(--font-size); line-height: var(--line-height); }
+.folder-note.is-empty::before { content: '시놉시스를 적어봅시다'; position: absolute; left: 0; top: 4px; color: var(--muted); opacity: .7; pointer-events: none; font-size: var(--font-size); line-height: var(--line-height); }
 
 /* ───── 1.1.7: 다른 기기에서 들어온 글 ───── */
 /* 노란 형광펜 빛: 밝은·어두운 테마 모두에서 보이도록 투명하게 섞음 */
@@ -551,8 +551,8 @@ body.panel-dragging, body.panel-dragging * { cursor: grabbing !important; user-s
 #dock-right > .panel:first-child { margin-top: -3px; } /* 머리줄 가운데 = 왼쪽 목록 첫 줄 가운데 */
 
 /* 오른쪽 사이드바 맨 아래 입력줄: 왼쪽 아래 줄·본문 아래 바와 같은 높이, 같은 선 */
-#rside .chat-input-row { box-sizing: border-box; align-items: center; min-height: calc(var(--bar-h) + var(--safe-bottom)); padding: 0 8px var(--safe-bottom); border-top: 1px solid var(--line); }
-#rside .chat-input-row #chat-input { margin: 0; padding-top: 6px; padding-bottom: 6px; }
+#dock-right > #chat:last-child .chat-input-row { box-sizing: border-box; align-items: center; min-height: calc(var(--bar-h) + var(--safe-bottom)); padding: 0 8px var(--safe-bottom); border-top: 1px solid var(--line); }
+#dock-right > #chat:last-child .chat-input-row #chat-input { margin: 0; padding-top: 6px; padding-bottom: 6px; }
 body.edge-left .side-float:not(.right), body.edge-right .side-float.right { display: none !important; }
 
 /* ───── 1.1.18: 넓은 화면의 사이드바 열기 버튼 — 평소엔 숨김, 마우스가 좌우 끝에 가면 화면 밖에서 커서 자리로 튀어나옴 ───── */
@@ -573,3 +573,4 @@ body.edge-left .side-float:not(.right), body.edge-right .side-float.right { disp
 @media (min-width: 760px) and (prefers-reduced-motion: reduce) {
   body #btn-side.anim, body #btn-rside.anim, body #btn-side.anim:not(.peek), body #btn-rside.anim:not(.peek) { transition: opacity 320ms ease, visibility 0s linear 320ms; }
 }
+.panel-rz { flex: none; z-index: 7; }

@@ -903,7 +903,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.19';
+const APP_VERSION = '1.1.20';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -950,8 +950,44 @@ const rsideOpen = () => narrow() ? document.body.classList.contains('rside-open'
 /* ───────────── 탭(패널): Synopsis·AI ─────────────
    좌우 사이드바에 위아래로 놓임. 머리줄을 끌면(손가락은 0.35초 누른 뒤) 순서를 바꾸거나 반대쪽 사이드바로 옮김. 배치는 기기마다 기억 */
 const panelEl = id => document.querySelector(`.panel[data-panel="${id}"]`);
+// 같은 사이드바 안 탭 사이 높이 조절: 펼친 탭 사이마다 손잡이. 마지막으로 펼친 탭이 남은 높이를 다 가짐. 높이는 기기마다 기억
+const panelH = () => { try { return JSON.parse(localStorage.getItem('writer.panelH') || '{}'); } catch { return {}; } };
+function layoutDock(dock) {
+  dock.querySelectorAll(':scope > .panel-rz').forEach(r => r.remove());
+  const open = [...dock.querySelectorAll(':scope > .panel')].filter(p => !p.classList.contains('folded'));
+  const hs = panelH();
+  dock.querySelectorAll(':scope > .panel').forEach(p => { p.style.flex = ''; p.style.height = ''; });
+  open.forEach((p, i) => {
+    if (i === open.length - 1) return; // 마지막은 남은 높이
+    if (hs[p.dataset.panel]) { p.style.flex = 'none'; p.style.height = hs[p.dataset.panel] + 'px'; }
+    const rz = el('div', { class: 'resizer h panel-rz', role: 'separator', 'aria-orientation': 'horizontal', 'aria-label': '탭 높이 조절' });
+    rz.dataset.for = p.dataset.panel;
+    open[i + 1].before(rz);
+  });
+}
+document.addEventListener('pointerdown', e => {
+  const rz = e.target.closest('.panel-rz'); if (!rz || e.button > 0) return;
+  e.preventDefault(); e.stopPropagation();
+  const p = panelEl(rz.dataset.for), dock = p.parentElement;
+  const y0 = e.clientY, h0 = p.getBoundingClientRect().height;
+  // 아래쪽 탭들이 최소한 머리줄+조금은 보이게
+  const below = [...dock.querySelectorAll(':scope > .panel')].slice([...dock.querySelectorAll(':scope > .panel')].indexOf(p) + 1);
+  const reserve = below.reduce((a, q) => a + (q.classList.contains('folded') ? q.getBoundingClientRect().height : 120), 0);
+  const max = dock.getBoundingClientRect().height - reserve - [...dock.querySelectorAll(':scope > .panel')].slice(0, [...dock.querySelectorAll(':scope > .panel')].indexOf(p)).reduce((a, q) => a + q.getBoundingClientRect().height, 0);
+  rz.classList.add('dragging'); rz.setPointerCapture?.(e.pointerId); document.body.style.cursor = 'row-resize';
+  p.style.flex = 'none';
+  const move = ev => { p.style.height = Math.round(Math.max(100, Math.min(max, h0 + ev.clientY - y0))) + 'px'; };
+  const up = () => {
+    removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+    rz.classList.remove('dragging'); document.body.style.cursor = '';
+    const hs = panelH(); hs[p.dataset.panel] = Math.round(p.getBoundingClientRect().height);
+    localStorage.setItem('writer.panelH', JSON.stringify(hs));
+  };
+  addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+}, true);
 function updateDocks() {
   const left = $('#dock-left');
+  layoutDock(left); layoutDock($('#dock-right'));
   document.body.classList.toggle('dock-left-open', !!left.querySelector('.panel:not(.folded)'));
   localStorage.setItem('writer.panels', JSON.stringify({
     left: [...left.querySelectorAll(':scope > .panel')].map(p => p.dataset.panel),
@@ -1806,8 +1842,18 @@ $('#scrim').onclick = () => document.body.classList.remove('side-open');
     }
   }, { passive: true });
   document.documentElement.addEventListener('mouseleave', () => peeks.forEach(p => { if (p.on && !p.timer) p.timer = setTimeout(() => hide(p), 300); }));
-  // 누르면 사이드바가 같은 쪽에서 나와 고정 — 버튼은 바로 사이드바에 덮이며 들어감
-  peeks.forEach(p => p.el.addEventListener('click', () => setTimeout(() => hide(p, true), 0)));
+  // 아이콘이 나와 있는 동안은 아이콘을 정확히 누르지 않아도, 어디를 클릭하든 그쪽 사이드바가 나와 고정
+  // (그 클릭은 아래 글자·버튼에 전달하지 않음). 버튼은 바로 사이드바에 덮이며 들어감
+  let eatClick = false;
+  addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch' || e.button !== 0 || narrow()) return;
+    const p = peeks.find(q => q.on && !q.timer); if (!p) return;
+    e.preventDefault(); e.stopImmediatePropagation(); eatClick = true; setTimeout(() => { eatClick = false; }, 700);
+    if (p.side === 'left') document.body.classList.remove('side-hidden'); else setRside(true);
+    hide(p, true);
+  }, true);
+  addEventListener('click', e => { if (eatClick) { eatClick = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  addEventListener('mousedown', e => { if (eatClick) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 }
 
 // iPadOS 26 버그: 화면 키보드가 닫힌 뒤 화면 높이가 줄어든 채로 남음 → 다시 계산시키기
@@ -1966,7 +2012,7 @@ async function start() {
   // 예시 폴더('내 원고')는 만들지 않음: 새 기기에서 로그인하면 드라이브의 원고를 그대로 받아옴
   if (ui.selected && !store.get(ui.selected)) ui.selected = null;
   renderTree();
-  openEditor();
+  openEditor(); synopsis.load(); // 앱을 열면 고르던 문서의 시놉시스도 바로
   renderAccount(); refreshAccount(); checkDeploy();
   // 조용히 다시 받고 돌아왔으면 쓰던 자리로
   try {
