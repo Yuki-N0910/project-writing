@@ -945,7 +945,7 @@ store.on(async (kind, id) => {
   }
   if (kind === 'chats') { chat?.reload(); return; }
   if (kind === 'icon') { const c = localStorage.getItem('writer.iconCustom'); if (c && !iconList().includes(c)) saveIconList([...iconList(), c]); applyIcon(); return; }
-  if (kind === 'settings') { deployEtag = null; checkDeploy(); chat?.render(); return; }
+  if (kind === 'settings') { deployEtag = null; checkDeploy(); chat?.render(); applyLayout(); return; }
   if (kind === 'project') { if (!projectName.isContentEditable) projectName.textContent = localStorage.getItem('writer.projectName') || '원고'; return; }
   if (kind === 'remote' || kind === 'note-saved') synopsis.refresh(); // 오른쪽 시놉시스도 최신으로
   if (kind !== 'remote') return;
@@ -977,7 +977,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1059,40 +1059,61 @@ document.addEventListener('pointerdown', e => {
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 }, true);
-function updateDocks() {
+// 탭 배치(좌우·순서·숨김·접힘)는 드라이브 '앱 설정.json'으로 모든 기기에 같게. 높이는 화면마다 달라 기기별
+// 직접 바꿨을 때만 올림 (앱을 열 때 옛 배치로 다른 기기 것을 덮지 않게)
+let applyingLayout = false;
+function updateDocks({ user = false } = {}) {
   const left = $('#dock-left');
   layoutDock(left); layoutDock($('#dock-right'));
   document.body.classList.toggle('dock-left-open', !!left.querySelector('.panel:not(.folded)'));
-  localStorage.setItem('writer.panels', JSON.stringify({
-    left: [...left.querySelectorAll(':scope > .panel')].map(p => p.dataset.panel),
-    right: [...$('#dock-right').querySelectorAll(':scope > .panel')].map(p => p.dataset.panel),
-    hidden: [...$('#panel-store').children].map(p => p.dataset.panel) }));
+  const ids = q => [...document.querySelectorAll(q)].map(p => p.dataset.panel);
+  const v = JSON.stringify({ left: ids('#dock-left > .panel'), right: ids('#dock-right > .panel'), hidden: ids('#panel-store > .panel'), folded: ids('.panel.folded') });
+  const before = localStorage.getItem('writer.panels');
+  localStorage.setItem('writer.panels', v);
+  if (user && !applyingLayout && v !== before) { localStorage.setItem('writer.settingsPending', '1'); sync.soon(800); }
 }
-let panelDrag = null, panelDragEnd = 0;
-function setupPanels() {
+const foldPanel = {};
+function applyLayout() {
+  applyingLayout = true;
   try {
     // 저장된 배치대로. 배치에 없는 탭(새로 생긴 Treatment 등)은 숨겨 두고 ⋯ 메뉴에서 꺼냄
     const saved = JSON.parse(localStorage.getItem('writer.panels') || 'null') || { right: ['synopsis', 'ai'], left: [] };
     const seen = new Set();
-    for (const side of ['right', 'left']) for (const id of saved[side] || []) {
-      const p = panelEl(id); if (!p || seen.has(id)) continue; seen.add(id);
-      $(side === 'left' ? '#dock-left' : '#dock-right').append(p);
+    for (const side of ['right', 'left']) {
+      const dock = $(side === 'left' ? '#dock-left' : '#dock-right');
+      const want = (saved[side] || []).filter(id => panelEl(id) && !seen.has(id) && seen.add(id));
+      const now = [...dock.querySelectorAll(':scope > .panel')].map(p => p.dataset.panel);
+      if (want.join() !== now.join()) want.forEach(id => dock.append(panelEl(id))); // 같으면 건드리지 않음 (쓰는 중인 칸 포커스 유지)
     }
-    document.querySelectorAll('.panel').forEach(p => { if (!seen.has(p.dataset.panel)) $('#panel-store').append(p); });
+    document.querySelectorAll('.panel').forEach(p => { if (!seen.has(p.dataset.panel) && p.parentElement.id !== 'panel-store') $('#panel-store').append(p); });
     if (!seen.size) $('#dock-right').append(panelEl('synopsis')); // 모두 숨겨진 채로 저장됐으면 하나는 보이게
+    if (Array.isArray(saved.folded)) for (const id of ['synopsis', 'treatment', 'ai']) {
+      const want = saved.folded.includes(id), p = panelEl(id);
+      if (p.classList.contains('folded') === want) continue;
+      if (id === 'ai') $('#chat-fold').click(); else foldPanel[id](want);
+    }
   } catch {}
+  updateDocks();
+  applyingLayout = false;
+}
+let panelDrag = null, panelDragEnd = 0;
+function setupPanels() {
   // 접기: AI는 원래 접기 그대로, Synopsis·Treatment도 같은 모양
-  for (const [sec, btn, key] of [['#synopsis', '#syn-fold', 'writer.synFolded'], ['#treatment', '#trt-fold', 'writer.trtFolded']]) {
-    const p = $(sec);
-    const fold = f => { p.classList.toggle('folded', f); p.querySelector('.caret').classList.toggle('open', !f); localStorage.setItem(key, f ? '1' : ''); updateDocks(); };
-    fold(localStorage.getItem(key) === '1');
-    $(btn).addEventListener('click', () => { if (Date.now() - panelDragEnd < 300) return; fold(!p.classList.contains('folded')); });
+  for (const [id, btn, key] of [['synopsis', '#syn-fold', 'writer.synFolded'], ['treatment', '#trt-fold', 'writer.trtFolded']]) {
+    const p = panelEl(id);
+    const fold = (f, user, init) => { p.classList.toggle('folded', f); p.querySelector('.caret').classList.toggle('open', !f); localStorage.setItem(key, f ? '1' : ''); if (!init) updateDocks({ user }); };
+    foldPanel[id] = fold;
+    fold(localStorage.getItem(key) === '1', false, true); // 처음엔 배치 저장 전이라 저장하지 않음
+    $(btn).addEventListener('click', () => { if (Date.now() - panelDragEnd < 300) return; fold(!p.classList.contains('folded'), true); });
   }
   // ⋯: 쓸 수 있는 탭 목록. 보이는 탭은 체크, 누르면 보이기/숨기기 (마지막 하나는 숨길 수 없음)
   document.querySelectorAll('.panel-more').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); openPanelMenu(b); }));
   // 끌어서 놓은 직후의 클릭은 접기로 받지 않음
-  $('#chat-fold').addEventListener('click', e => { if (Date.now() - panelDragEnd < 300) { e.stopImmediatePropagation(); e.preventDefault(); return; } setTimeout(updateDocks); }, true);
-  updateDocks();
+  $('#chat-fold').addEventListener('click', e => {
+    if (Date.now() - panelDragEnd < 300) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+    const user = !applyingLayout; setTimeout(() => updateDocks({ user }));
+  }, true);
+  applyLayout();
 }
 const PANEL_NAMES = [['synopsis', 'Synopsis'], ['treatment', 'Treatment'], ['ai', 'AI']];
 const ICON_CHECK = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 9.5 3.2 3L14 5.5"/></svg>';
@@ -1114,7 +1135,7 @@ function openPanelMenu(btn) {
         const order = PANEL_NAMES.map(x => x[0]);
         const next = [...dock.querySelectorAll(':scope > .panel')].find(q => order.indexOf(q.dataset.panel) > order.indexOf(id));
         dock.insertBefore(p, next || null); p.classList.remove('folded'); p.querySelector('.caret')?.classList.add('open'); if (id === 'synopsis') localStorage.setItem('writer.synFolded', ''); if (id === 'treatment') localStorage.setItem('writer.trtFolded', ''); if (id === 'ai') localStorage.setItem('writer.chatFolded', ''); }
-      updateDocks(); synopsis.load();
+      updateDocks({ user: true }); synopsis.load();
     };
     return b;
   }));
@@ -1173,7 +1194,7 @@ function endPanelDrag(cancel) {
   d.ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120 }).onfinish = () => d.ghost.remove();
   if (cancel || !d.tg) return;
   d.tg.dock.insertBefore(d.el, d.tg.items[d.tg.index] || null);
-  updateDocks();
+  updateDocks({ user: true });
 }
 window.addEventListener('pointerup', e => { if (panelDrag && e.pointerId === panelDrag.pid) endPanelDrag(false); }, true);
 window.addEventListener('pointercancel', e => { if (panelDrag && e.pointerId === panelDrag.pid) endPanelDrag(true); }, true);
