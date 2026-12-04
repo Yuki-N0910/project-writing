@@ -261,24 +261,52 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
   }
 
   // Claude에게 보내고 답을 받음. AI가 도구(목록·읽기·찾기)를 쓰면 실행해서 결과를 돌려주고 이어서 답을 받음
-  async function callOnce(system, messages, out, state) {
-    const res = await fetch(API, {
-      method: 'POST', signal: busy.signal,
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': chatPrefs.key(),
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
-      body: JSON.stringify({ model: chatPrefs.model(), max_tokens: 4096, stream: true, system, messages, tools: tools?.defs || undefined }),
+  // 실패 이유를 알아듣기 쉬운 말로. retry: 잠깐 뒤 한 번 더 해볼 만한 실패
+  const apiError = (status, detail) => {
+    const e = new Error(
+      status === 401 ? 'API 키가 맞지 않아요. 설정 → 연결 키에서 다시 확인해 주세요.' :
+      status === 429 ? '요청이 너무 많이 몰렸어요. 잠시 뒤 다시 보내 주세요.' :
+      status === 529 || /overloaded/i.test(detail || '') ? 'Claude 서버가 붐벼서 답을 못 받았어요. 잠시 뒤 다시 보내 주세요.' :
+      status >= 500 ? `Claude 서버 오류(${status})로 답을 못 받았어요. 잠시 뒤 다시 보내 주세요.` :
+      status === 400 && /credit|billing/i.test(detail || '') ? 'API 크레딧이 부족해요. Anthropic 콘솔에서 결제 상태를 확인해 주세요.' :
+      `요청이 거절됐어요(${status}). ${detail || ''}`.trim());
+    e.retry = status === 429 || status === 529 || status >= 500 || /overloaded/i.test(detail || '');
+    return e;
+  };
+  async function callOnce(system, messages, out, state, { final = false } = {}) {
+    // 길게 반복되는 앞부분(지침·원고·지금까지 대화)은 캐시: 문서를 더 읽으러 갈 때마다 처음부터 다시 읽히지 않게
+    const msgs = messages.map((m, i) => {
+      if (i !== messages.length - 1) return m;
+      const c = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content.map(b => ({ ...b }));
+      c[c.length - 1] = { ...c[c.length - 1], cache_control: { type: 'ephemeral' } };
+      return { role: m.role, content: c };
     });
-    if (!res.ok) {
-      let msg = `오류 ${res.status}`;
-      try { msg += ': ' + ((await res.json()).error?.message || ''); } catch {}
-      if (res.status === 401) msg = 'API 키가 맞지 않아요. 설정에서 다시 확인해 주세요.';
-      throw new Error(msg);
+    let res;
+    try {
+      res = await fetch(API, {
+        method: 'POST', signal: busy.signal,
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': chatPrefs.key(),
+          'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true',
+        },
+        body: JSON.stringify({ model: chatPrefs.model(), max_tokens: 8000, stream: true,
+          system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }], messages: msgs,
+          tools: tools?.defs || undefined,
+          // 마지막 차례엔 도구를 못 쓰게 해서 반드시 글로 답하게 함
+          tool_choice: tools?.defs && final ? { type: 'none' } : undefined }),
+      });
+    } catch (e) {
+      if (e.name === 'AbortError') throw e;
+      const err = new Error('인터넷 연결이 끊겨 답을 못 받았어요. 연결을 확인하고 다시 보내 주세요.'); err.retry = true; throw err;
     }
-    const blocks = []; let stop = null;
+    if (!res.ok) {
+      let detail = '';
+      try { detail = (await res.json()).error?.message || ''; } catch {}
+      throw apiError(res.status, detail);
+    }
+    const blocks = []; let stop = null; let ended = false;
     const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
     for (;;) {
       const { value, done } = await reader.read();
@@ -289,16 +317,18 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
         if (!line.startsWith('data:')) continue;
         let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
-        if (ev.type === 'error') throw new Error(ev.error?.message || '오류');
+        if (ev.type === 'error') throw apiError(ev.error?.type === 'overloaded_error' ? 529 : 500, ev.error?.message);
+        if (ev.type === 'message_stop') ended = true;
         if (ev.type === 'content_block_start') blocks[ev.index] = ev.content_block.type === 'tool_use' ? { ...ev.content_block, json: '' } : { type: 'text', text: '' };
         if (ev.type === 'content_block_delta') {
           const b = blocks[ev.index]; if (!b) continue;
-          if (ev.delta.type === 'text_delta') { b.text += ev.delta.text; state.text += ev.delta.text; out.set(state.text); box.scrollTop = box.scrollHeight; }
+          if (ev.delta.type === 'text_delta') { b.text += ev.delta.text; state.text += ev.delta.text; state.onText?.(); out.set(state.text); box.scrollTop = box.scrollHeight; }
           if (ev.delta.type === 'input_json_delta') b.json += ev.delta.partial_json;
         }
         if (ev.type === 'message_delta' && ev.delta?.stop_reason) stop = ev.delta.stop_reason;
       }
     }
+    if (!ended && !stop) { const e = new Error('답을 받는 중에 연결이 끊겼어요.'); e.retry = !state.text; throw e; }
     const content = blocks.filter(Boolean).map(b => b.type === 'tool_use'
       ? { type: 'tool_use', id: b.id, name: b.name, input: (() => { try { return JSON.parse(b.json || '{}'); } catch { return {}; } })() }
       : { type: 'text', text: b.text }).filter(b => b.type === 'tool_use' || b.text);
@@ -320,38 +350,62 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     const out = bubble('assistant', '');
     const wrap = out.parentElement; wrap.classList.add('pending');
     const status = document.createElement('div'); status.className = 'msg-status'; wrap.append(status);
-    const ctx = await getContext();
-    const system = '당신은 한국어로 소설을 쓰는 작가를 돕는 편집자입니다. 짧고 구체적으로 답하고, 고쳐 쓴 문장을 줄 때는 설명 없이 문장만 따로 주세요.\n' +
-      '작가의 원고 전체에 접근할 수 있습니다. 다른 화나 설정이 필요하면 "보이지 않는다"고 하지 말고 도구(list_documents, read_document, search)로 직접 찾아 읽으세요. 필요한 만큼만 읽으세요.' +
-      (ctx || '');
+    // 보내자마자 바로 알림. 글이 오기 전까지는 무엇을 하는 중인지와 걸린 시간을 계속 보여 줌
     busy = new AbortController();
     send.classList.add('busy'); send.title = '중지';
-    const state = { text: '' };
+    let phase = '요청을 받았어요. 살펴보는 중', t0 = Date.now(), streaming = false;
+    const showStatus = () => { const sec = Math.round((Date.now() - t0) / 1000); status.textContent = streaming ? '' : `${phase}… ${sec >= 3 ? sec + '초' : ''}`.trim(); };
+    const setPhase = p => { phase = p; t0 = Date.now(); streaming = false; showStatus(); };
+    showStatus(); const tick = setInterval(showStatus, 1000);
+    const ctx = await getContext();
+    const system = '당신은 한국어로 소설을 쓰는 작가를 돕는 편집자입니다. 짧고 구체적으로 답하고, 고쳐 쓴 문장을 줄 때는 설명 없이 문장만 따로 주세요.\n' +
+      '작가의 원고 전체에 접근할 수 있습니다. 다른 화나 설정이 필요하면 "보이지 않는다"고 하지 말고 도구(list_documents, read_document, search)로 직접 찾아 읽으세요.\n' +
+      '도구를 쓰기 전에는 먼저 무엇을 확인할지 한 문장으로 말하세요 (예: "3화와 설정집을 확인하고 답할게요."). 도구는 꼭 필요한 만큼만, 많아도 네 번 안에서 쓰고, 마지막에는 반드시 글로 답하세요.' +
+      (ctx || '');
+    const state = { text: '', onText: () => { if (!streaming) { streaming = true; showStatus(); } } };
     const msgs = history.slice(-20).map(m => ({ role: m.role, content: m.content }));
+    const MAX_ROUNDS = 6;
+    // 서버가 붐비거나 잠깐 끊기면 한 번 더 시도
+    const call = async final => {
+      try { return await callOnce(system, msgs, out, state, { final }); }
+      catch (e) {
+        if (!e.retry || e.name === 'AbortError') throw e;
+        setPhase('잠깐 끊겨서 다시 시도하는 중'); await new Promise(r => setTimeout(r, 2500));
+        return await callOnce(system, msgs, out, state, { final });
+      }
+    };
+    let note = '', answered = false;
     try {
-      for (let round = 0; round < 10; round++) {
-        const { content, stop } = await callOnce(system, msgs, out, state);
+      for (let round = 0; round < MAX_ROUNDS; round++) {
+        const final = round === MAX_ROUNDS - 1;
+        if (round > 0) setPhase('읽은 내용을 바탕으로 답을 쓰는 중');
+        const { content, stop } = await call(final);
+        if (stop === 'max_tokens') note = '(답이 길이 제한에 걸려 여기서 잘렸어요. "이어서"라고 보내면 계속 써요.)';
+        if (stop === 'refusal') note = '(Claude가 이 요청에는 답하지 않았어요.)';
         const uses = content.filter(b => b.type === 'tool_use');
         if (stop !== 'tool_use' || !uses.length || !tools) break;
         msgs.push({ role: 'assistant', content });
         const results = [];
         for (const u of uses) {
-          status.textContent = tools.label(u.name, u.input);
+          setPhase(tools.label(u.name, u.input).replace(/…$/, ''));
           let r; try { r = await tools.run(u.name, u.input); } catch (e) { r = '오류: ' + e.message; }
           results.push({ type: 'tool_result', tool_use_id: u.id, content: String(r) });
         }
-        status.textContent = '';
         msgs.push({ role: 'user', content: results });
         if (state.text && !/\n$/.test(state.text)) { state.text += '\n\n'; }
       }
-      history.push({ role: 'assistant', content: state.text.trim() || '(빈 답변)' });
+      let text = state.text.trim();
+      if (!text) text = '답을 만들지 못했어요. 질문을 조금 더 구체적으로 바꿔서 다시 보내 주세요.';
+      if (note) text += '\n\n' + note;
+      history.push({ role: 'assistant', content: text }); answered = true;
     } catch (e) {
-      if (e.name === 'AbortError') history.push({ role: 'assistant', content: state.text + ' (중지함)' });
+      if (e.name === 'AbortError') { history.push({ role: 'assistant', content: (state.text.trim() ? state.text.trim() + ' ' : '') + '(중지함)' }); answered = true; }
       else { out.set((state.text ? state.text + '\n\n' : '') + '⚠︎ ' + e.message); history.pop(); input.value = q; }
     } finally {
+      clearInterval(tick);
       status.remove();
       wrap.classList.remove('pending');
-      if (history[history.length - 1]?.role === 'assistant') out.set(history[history.length - 1].content);
+      if (answered) out.set(history[history.length - 1].content); // 오류면 오류 글을 그대로 둠 (앞 답으로 덮지 않게)
       saveHist(); busy = null; send.classList.remove('busy'); send.title = '보내기';
     }
   }

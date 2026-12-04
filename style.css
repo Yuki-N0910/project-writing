@@ -194,7 +194,7 @@ body { background: transparent !important; }
 .msg.assistant { align-self: flex-start; background: color-mix(in srgb, #d97757 15%, var(--bg)); border-bottom-left-radius: 5px; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme]) .msg.assistant { background: color-mix(in srgb, #d97757 22%, var(--bg)); } }
 :root[data-theme=dark] .msg.assistant, :root[data-theme=black] .msg.assistant { background: color-mix(in srgb, #d97757 22%, var(--bg)); }
-.msg.pending .msg-text:empty::after { content: '…'; color: var(--muted); }
+.msg.pending .msg-text:empty { display: none; } /* '…'만 덩그러니 두지 않고 아래 상태 글로 알림 */
 .msg-text { overflow-wrap: anywhere; }
 .msg.user .msg-text { white-space: pre-wrap; }
 /* 길게 누르는 중 살짝 눌림, 복사되면 '복사됨' 표시 */
