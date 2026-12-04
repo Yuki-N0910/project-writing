@@ -227,6 +227,39 @@ async function push(rootId) {
 }
 
 // 본문이 없는 문서를 뒤에서 미리 받아둔다 (오프라인에서도 읽을 수 있게)
+/* AI 대화: 드라이브 '앱 설정.json' 옆 'AI 대화.json'에 모든 기기가 같이 씀.
+   세션마다 마지막으로 바뀐 시각(rev)이 더 늦은 쪽을 쓰고, 지운 세션은 지운 시각을 남겨 다른 기기에서 되살아나지 않게 함 */
+const CHAT_KEY = 'writer.chatSessions', CHAT_DEL = 'writer.chatDeleted';
+const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+async function syncChats(rootId) {
+  const remote = await drive.findRole('chats');
+  const pending = localStorage.getItem('writer.chatsPending');
+  if (!pending && (!remote || remote.version === localStorage.getItem('writer.chatsRemoteVersion'))) return;
+  let r = { sessions: [], deleted: {} };
+  if (remote) { try { r = JSON.parse(await drive.download(remote.id)) || r; } catch {} }
+  const local = readJSON(CHAT_KEY, []), ldel = readJSON(CHAT_DEL, {});
+  const deleted = { ...(r.deleted || {}) };
+  for (const [id, t] of Object.entries(ldel)) deleted[id] = Math.max(deleted[id] || 0, t);
+  const rev = s => s.rev || s.updatedAt || 0;
+  const byId = new Map();
+  for (const s of [...(r.sessions || []), ...local]) {
+    if ((deleted[s.id] || 0) >= rev(s)) continue;
+    const cur = byId.get(s.id); if (!cur || rev(s) > rev(cur)) byId.set(s.id, s);
+  }
+  const merged = [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 50);
+  const old = Date.now() - 90 * 864e5; for (const id of Object.keys(deleted)) if (deleted[id] < old) delete deleted[id];
+  const localChanged = JSON.stringify(merged) !== JSON.stringify(local);
+  try { localStorage.setItem(CHAT_KEY, JSON.stringify(merged)); localStorage.setItem(CHAT_DEL, JSON.stringify(deleted)); } catch {}
+  if (pending || !remote || JSON.stringify(merged) !== JSON.stringify(r.sessions || [])) {
+    const json = JSON.stringify({ sessions: merged, deleted });
+    const dataUrl = 'data:application/json;base64,' + btoa(unescape(encodeURIComponent(json)));
+    const up = await drive.uploadImage({ id: remote?.id, name: 'AI 대화.json', parent: rootId, props: { writerRole: 'chats' }, dataUrl });
+    localStorage.setItem('writer.chatsRemoteVersion', up.version);
+  } else localStorage.setItem('writer.chatsRemoteVersion', remote.version);
+  localStorage.removeItem('writer.chatsPending');
+  if (localChanged) store.notify('chats');
+}
+
 async function prefetch() {
   const missing = store.all().filter(n => n.type === 'doc' && !n.deleted && !n.hasContent && n.remoteId);
   let i = 0;
@@ -258,7 +291,9 @@ export const sync = {
     window.addEventListener('online', () => this.run());
     window.addEventListener('offline', () => setStatus('offline'));
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') this.run(); });
-    setInterval(() => { if (document.visibilityState === 'visible' && !typing()) this.run(); }, 15_000); // 다른 기기 변경을 받음 (치는 중엔 쉼)
+    // 혼자 쓰는 원고라 주기적으로 묻지 않음. 다른 기기 글이 필요한 순간(앱으로 돌아올 때, 맥에서 창을 다시 클릭할 때)에만 받음
+    let lastFocusRun = 0;
+    window.addEventListener('focus', () => { if (Date.now() - lastFocusRun > 5000 && !typing()) { lastFocusRun = Date.now(); this.run(); } });
     if (!drive.hasValidToken()) setStatus(localStorage.getItem('writer.clientId') ? 'auth' : 'local');
   },
 
@@ -337,6 +372,7 @@ export const sync = {
         }
         await syncIcon(rootId);
         await syncSettings(rootId);
+        await syncChats(rootId);
         await pull(rootId);
         await push(rootId);
         setStatus('synced', new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }));

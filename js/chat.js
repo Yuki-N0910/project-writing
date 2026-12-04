@@ -80,7 +80,7 @@ function editInPlace(el, s, after) {
     if (done) return; done = true;
     el.contentEditable = 'false'; el.classList.remove('editing');
     const v = el.textContent.replace(/\s+/g, ' ').trim();
-    if (save && v) { s.title = v; saveSessions(); }
+    if (save && v) { s.title = v; saveSessions(s); }
     el.textContent = s.title || '(제목 없음)'; el.scrollLeft = 0; after?.();
   };
   el.onkeydown = e => {
@@ -90,10 +90,14 @@ function editInPlace(el, s, after) {
   };
   el.addEventListener('blur', () => finish(true), { once: true });
 }
-const saveSessions = () => { try { localStorage.setItem(SESS, JSON.stringify(sessions.slice(0, 50))); } catch {} };
+// 바뀌면 드라이브로 올릴 표시 (다른 기기와 공유)
+const changed = () => { localStorage.setItem('writer.chatsPending', '1'); window.dispatchEvent(new Event('writer-chats-changed')); };
+const saveSessions = (s) => { if (s) s.rev = Date.now(); try { localStorage.setItem(SESS, JSON.stringify(sessions.slice(0, 50))); } catch {} changed(); };
+const forget = id => { try { const d = JSON.parse(localStorage.getItem('writer.chatDeleted') || '{}'); d[id] = Date.now(); localStorage.setItem('writer.chatDeleted', JSON.stringify(d)); } catch {} };
 const saveHist = () => {
   const s = sessions.find(x => x.id === current);
-  if (s) { s.messages = history.slice(-60); s.updatedAt = Date.now(); }
+  if (s) { s.messages = history.slice(-60); s.updatedAt = Date.now(); s.rev = Date.now(); }
+  changed();
   sessions.sort((a, b) => b.updatedAt - a.updatedAt);
   try { localStorage.setItem(SESS, JSON.stringify(sessions.slice(0, 50))); } catch {}
 };
@@ -230,7 +234,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
         del.onclick = () => {
           wrap.style.height = wrap.offsetHeight + 'px'; wrap.offsetHeight;
           wrap.classList.add('removing'); wrap.style.height = '0px';
-          setTimeout(() => { sessions = sessions.filter(x => x.id !== s.id); saveSessions(); render(); }, 220);
+          setTimeout(() => { forget(s.id); sessions = sessions.filter(x => x.id !== s.id); saveSessions(); render(); }, 220);
         };
         wrap.append(del, b); swipe.attach(wrap, b);
         b.addEventListener('keydown', e => { if (t.isContentEditable && e.key === ' ') e.stopPropagation(); });
@@ -330,5 +334,13 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
   applyFold(localStorage.getItem('writer.chatFolded') === '1');
   document.getElementById('chat-fold').onclick = () => { const f = !chatEl.classList.contains('folded'); localStorage.setItem('writer.chatFolded', f ? '1' : ''); applyFold(f); };
   render();
-  return { render };
+  // 다른 기기에서 바뀐 대화를 받았을 때 (답을 받는 중이면 끝난 뒤 다음 동기화 때)
+  function reload() {
+    if (busy) return;
+    try { sessions = JSON.parse(localStorage.getItem(SESS)) || []; } catch {}
+    const s = sessions.find(x => x.id === current);
+    if (current && !s) { current = null; history = []; } else if (s) history = s.messages || [];
+    render();
+  }
+  return { render, reload };
 }

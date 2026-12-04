@@ -672,7 +672,7 @@ function makeCmSeg(node) {
     return true;
   });
   const make = doc => EditorState.create({ doc, extensions: [repeatKeys, smartQuotes,
-    history(), drawSelection(), search({ top: true }), keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap]), flashField, EditorView.lineWrapping, cmTheme, listener, cmPhrases,
+    history(), drawSelection({ cursorBlinkRate: localStorage.getItem('writer.cursorBlink') === 'off' ? 0 : 1200 }), search({ top: true }), keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap]), flashField, EditorView.lineWrapping, cmTheme, listener, cmPhrases,
     EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', writingsuggestions: 'false' }),
   ] });
   seg.view = new EditorView({ state: make(''), parent: host });
@@ -857,6 +857,7 @@ store.on(async (kind, id) => {
     if (d?.noteFor && !store.get(d.id) && !d.pending) { const m = store.noteOf(d.noteFor); if (m) { d.id = m.id; d.loaded = false; await loadSeg(d); d.onChange?.(); } }
     return;
   }
+  if (kind === 'chats') { chat?.reload(); return; }
   if (kind === 'icon') { const c = localStorage.getItem('writer.iconCustom'); if (c && !iconList().includes(c)) saveIconList([...iconList(), c]); applyIcon(); return; }
   if (kind === 'settings') { deployEtag = null; checkDeploy(); chat?.render(); return; }
   if (kind === 'project') { if (!projectName.isContentEditable) projectName.textContent = localStorage.getItem('writer.projectName') || '원고'; return; }
@@ -889,7 +890,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.11';
+const APP_VERSION = '1.1.12';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -936,6 +937,7 @@ async function silentRelogin() {
   drive.connect(clientId(), { silent: true });
   return true;
 }
+window.addEventListener('writer-chats-changed', () => sync.soon()); // AI 대화가 바뀌면 다른 기기와 공유
 let lastInput = Date.now();
 ['keydown', 'pointerdown'].forEach(t => document.addEventListener(t, () => (lastInput = Date.now()), true));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !drive.hasValidToken()) silentRelogin(); });
@@ -978,6 +980,8 @@ async function openSettings() {
   size.oninput = () => { applyPrefs({ fontSize: size.value }); sizeVal.textContent = `${size.value}px`; };
   // 선택 상자 대신 눌러 고르는 묶음 (아이폰·아이패드 사파리는 한 화면에 선택 상자가 여럿이면 값이 안 바뀌는 버그가 있음)
   const lh = segButtons(['1.6', '1.85', '2.1', '2.4'].map(v => [v, v]), localStorage.getItem('writer.lineHeight') || '1.85', v => applyPrefs({ lineHeight: v }));
+  const dim = segButtons([['0', '기본'], ['1', '흐리게']], localStorage.getItem('writer.textDim') || '0', v => { localStorage.setItem('writer.textDim', v); applyPrefs(); });
+  const blink = segButtons([['on', '켜기'], ['off', '끄기']], localStorage.getItem('writer.cursorBlink') || 'on', v => { localStorage.setItem('writer.cursorBlink', v); openEditor(); });
   const idle = segButtons([['1000', '1초'], ['2000', '2초'], ['3000', '3초'], ['5000', '5초']], localStorage.getItem('writer.syncIdle') || '2000',
     v => localStorage.setItem('writer.syncIdle', v));
   const model = segButtons(MODELS.map(([v, label]) => [v, label.replace(/\s*\(.*\)$/, '')]), chatPrefs.model(), v => chatPrefs.setModel(v));
@@ -1008,6 +1012,8 @@ async function openSettings() {
       row('글자 크기', size, sizeVal),
       row('본문 폭', widthRange, widthVal),
       row('줄 간격', lh),
+      row('글자 밝기', dim),
+      row('커서 깜빡임', blink),
     ),
     el('div', { class: 'section' },
       el('h4', { text: '앱 아이콘' }),
@@ -1248,10 +1254,12 @@ const repo = (() => {
   return m && name ? `${m[1]}/${name}` : null;
 })();
 const fmtElapsed = s => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
+let deployBlockedUntil = 0;
 let deployStart = null, deployTick = null, deployTimer = null, wasDeploying = false, deployEtag = null, deployLast = null, deploySha = null, deployVer = '', deployTokenBad = false;
 async function checkDeploy() {
   clearTimeout(deployTimer);
-  if (!repo || document.visibilityState !== 'visible' || !navigator.onLine) { deployTimer = setTimeout(checkDeploy, 90_000); return; }
+  // 평소엔 앱을 열 때·돌아올 때·창을 클릭할 때만 확인. 배포가 진행 중일 때만 몇 초 간격으로 따라감
+  if (!repo || document.visibilityState !== 'visible' || !navigator.onLine || Date.now() < deployBlockedUntil) return;
   let active = null, retryAt = 0;
   try {
     // ETag(앱을 다시 열어도 유지)로 '바뀐 게 없음(304)' 응답을 받으면 GitHub 요청 한도(시간당 60회)에서 빠지지 않음
@@ -1273,7 +1281,7 @@ async function checkDeploy() {
       retryAt = Number(r.headers.get('x-ratelimit-reset')) * 1000 || Date.now() + 600_000; // 한도 초과면 풀릴 때까지 쉼
     }
   } catch {}
-  if (retryAt) { $('#deploy').hidden = true; clearInterval(deployTick); deployTimer = setTimeout(checkDeploy, Math.max(60_000, retryAt - Date.now() + 2000)); return; }
+  if (retryAt) { $('#deploy').hidden = true; clearInterval(deployTick); deployBlockedUntil = retryAt; return; } // 한도가 풀리기 전엔 묻지 않음
   const el2 = $('#deploy');
   if (active) {
     deployStart = Date.parse(active.run_started_at || active.created_at) || Date.now();
@@ -1291,10 +1299,11 @@ async function checkDeploy() {
   } else {
     clearInterval(deployTick); el2.hidden = true;
     if (wasDeploying) { wasDeploying = false; navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {}); }
-    deployTimer = setTimeout(checkDeploy, localStorage.getItem('writer.ghToken') ? 10_000 : 30_000);
   }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkDeploy(); });
+let lastDeployFocus = 0;
+window.addEventListener('focus', () => { if (Date.now() - lastDeployFocus > 10_000) { lastDeployFocus = Date.now(); checkDeploy(); } });
 
 // 본문 폭: 이 기기에만 저장 (기기마다 화면이 달라서 동기화 안 함)
 const MEASURE_MIN = 360, MEASURE_MAX = 1600, MEASURE_DEF = 672;
@@ -1310,6 +1319,7 @@ function applyPrefs({ fontSize, lineHeight } = {}) {
   setMeasure(measure(), { save: false });
   document.documentElement.style.setProperty('--font-size', (localStorage.getItem('writer.fontSize') || '18') + 'px');
   document.documentElement.style.setProperty('--line-height', localStorage.getItem('writer.lineHeight') || '1.85');
+  document.documentElement.toggleAttribute('data-dim', localStorage.getItem('writer.textDim') === '1'); // 글자 밝기: 흐리게
   ui.segs.forEach(s => { if (!s.single && s.loaded) resize(s); });
 }
 
