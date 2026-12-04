@@ -903,7 +903,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.15';
+const APP_VERSION = '1.1.16';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1702,6 +1702,52 @@ function toggleSidebar() {
 $('#btn-side').onclick = toggleSidebar;
 $('#btn-side-close').onclick = toggleSidebar;
 $('#scrim').onclick = () => document.body.classList.remove('side-open');
+
+// 휴대폰: 화면 왼쪽 끝에서 오른쪽으로 쓸면 왼쪽 사이드바, 오른쪽 끝에서 왼쪽으로 쓸면 오른쪽 사이드바.
+// 서랍이 손가락을 그대로 따라오고, 놓을 때 40% 넘게 나왔거나 빠르게 쓸었으면 열림
+{
+  const EDGE = 24;
+  let sw = null;
+  const scrim = $('#scrim');
+  addEventListener('touchstart', e => {
+    if (!narrow() || e.touches.length !== 1 || panelDrag) return;
+    const b = document.body.classList;
+    if (b.contains('side-open') || b.contains('rside-open')) return;
+    const t = e.touches[0], side = t.clientX <= EDGE ? 'left' : t.clientX >= innerWidth - EDGE ? 'right' : null;
+    if (!side) return;
+    sw = { side, x0: t.clientX, y0: t.clientY, on: false, el: side === 'left' ? $('#sidebar') : $('#rside'), hist: [[t.clientX, performance.now()]] };
+  }, { passive: true });
+  addEventListener('touchmove', e => {
+    if (!sw) return;
+    const t = e.touches[0], dx = t.clientX - sw.x0, dy = t.clientY - sw.y0;
+    if (!sw.on) {
+      if (Math.hypot(dx, dy) < 10) return;
+      // 가로로, 안쪽 방향으로 움직일 때만 서랍 끌기 (세로 스크롤은 그대로)
+      if (Math.abs(dy) > Math.abs(dx) || (sw.side === 'left' ? dx <= 0 : dx >= 0)) { sw = null; return; }
+      sw.on = true; sw.w = sw.el.getBoundingClientRect().width;
+      sw.el.style.transition = 'none'; sw.el.style.visibility = 'visible'; scrim.style.transition = 'none';
+      document.activeElement?.blur?.();
+    }
+    e.preventDefault();
+    const p = Math.max(0, Math.min(1, Math.abs(dx) / sw.w)); sw.p = p;
+    sw.el.style.transform = `translateX(${(sw.side === 'left' ? -1 : 1) * (1 - p) * 100}%)`;
+    scrim.style.opacity = p; 
+    sw.hist.push([t.clientX, performance.now()]); if (sw.hist.length > 5) sw.hist.shift();
+  }, { passive: false });
+  const end = () => {
+    const s = sw; sw = null; if (!s?.on) return;
+    const [a, b] = [s.hist[0], s.hist[s.hist.length - 1]];
+    const v = (b[0] - a[0]) / Math.max(1, b[1] - a[1]) * (s.side === 'left' ? 1 : -1); // 안쪽으로 px/ms
+    const open = v > 0.3 || (v > -0.3 && s.p > 0.4);
+    // 지금 위치에서 이어서 열리거나 닫히도록: 인라인 값을 지우는 순간 CSS 전환이 현재 위치에서 시작
+    requestAnimationFrame(() => {
+      s.el.style.transition = ''; scrim.style.transition = '';
+      document.body.classList.toggle(s.side === 'left' ? 'side-open' : 'rside-open', open);
+      s.el.style.transform = ''; s.el.style.visibility = ''; scrim.style.opacity = '';
+    });
+  };
+  addEventListener('touchend', end); addEventListener('touchcancel', end);
+}
 
 // iPadOS 26 버그: 화면 키보드가 닫힌 뒤 화면 높이가 줄어든 채로 남음 → 다시 계산시키기
 let vvTimer = null;
