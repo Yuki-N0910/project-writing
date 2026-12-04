@@ -574,3 +574,4 @@ body.edge-left .side-float:not(.right), body.edge-right .side-float.right { disp
   body #btn-side.anim, body #btn-rside.anim, body #btn-side.anim:not(.peek), body #btn-rside.anim:not(.peek) { transition: opacity 320ms ease, visibility 0s linear 320ms; }
 }
 .panel-rz { flex: none; z-index: 7; }
+#title[readonly] { cursor: default; caret-color: transparent; -webkit-user-select: none; user-select: none; }

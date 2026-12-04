@@ -109,6 +109,11 @@ function renderTree() {
 }
 
 const TRASH = '__trash__';
+// 제목은 모두 두 번 연속 눌러야(0.4초 안, 같은 자리) 고치는 상태가 됨. 한 번 누르면 고르기·열기만
+const dblTap = (() => { let last = null; return (key, e) => {
+  const now = Date.now(), d = last && last.key === key && now - last.t < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24;
+  last = d ? null : { key, t: now, x: e.clientX, y: e.clientY }; return d; }; })();
+let treeLast = null;
 $('#tree').addEventListener('click', e => {
   if (Date.now() - (ui.suppressClick || 0) < 300) return; // 방금 끌어서 놓은 것
   const row = e.target.closest('.row'); if (!row || !row.dataset.id) return;
@@ -118,10 +123,19 @@ $('#tree').addEventListener('click', e => {
   const n = store.get(id);
   if (e.target.closest('[contenteditable=true]')) return;
   if (e.target.closest('[data-more]')) { openRowMenu(id, e.target.closest('[data-more]')); return; }
-  // 이미 선택된 항목의 이름을 한 번 더 누르면 그 자리에서 이름 바꾸기
-  if (e.target.closest('.name') && id === ui.selected) { startRename(row, id); return; }
+  // 이름을 두 번 연속 누르면 그 자리에서 이름 바꾸기 (첫 번째 누름에 폴더가 접히거나 펼쳐졌으면 되돌림)
+  if (e.target.closest('.name') && dblTap('tree:' + id, e)) {
+    if (treeLast?.id === id && treeLast.toggled) toggle(id);
+    treeLast = null;
+    if (id !== ui.selected) select(id, { focusEditor: false });
+    // 목록이 다시 그려진 뒤의 줄에서 이름 바꾸기 시작
+    requestAnimationFrame(() => { const r = document.querySelector(`#tree .row[data-id="${CSS.escape(id)}"]`); if (r) startRename(r, id); });
+    return;
+  }
   if (e.target.closest('.caret') && n.type === 'folder') { toggle(id); return; }
-  if (n.type === 'folder' && id === ui.selected) toggle(id);
+  const toggled = n.type === 'folder' && id === ui.selected;
+  if (toggled) toggle(id);
+  treeLast = { id, toggled };
   select(id, { focusEditor: false });
   $('#tree').focus({ preventScroll: true });
   if (narrow() && n.type === 'doc') document.body.classList.remove('side-open');
@@ -130,8 +144,8 @@ $('#tree').addEventListener('click', e => {
 // 사이드바 맨 위 프로젝트 이름: 눌러서 바로 바꾸기
 const projectName = $('#project-name');
 projectName.textContent = localStorage.getItem('writer.projectName') || '원고';
-projectName.addEventListener('click', () => {
-  if (projectName.isContentEditable) return;
+projectName.addEventListener('click', e => {
+  if (projectName.isContentEditable || !dblTap('project', e)) return; // 두 번 연속 눌러야 이름 바꾸기
   const before = projectName.textContent;
   projectName.contentEditable = 'true'; projectName.focus();
   const r = document.createRange(); r.selectNodeContents(projectName);
@@ -448,7 +462,7 @@ async function newNode(type, parentId, afterId) {
   else setTimeout(() => {
     const row = document.querySelector(`#tree .row[data-id="${CSS.escape(n.id)}"]`);
     if (row && row.offsetParent) startRename(row, n.id, { thenEditor: true });
-    else if ($('#title').offsetParent) { $('#title').focus(); $('#title').select(); }
+    else if ($('#title').offsetParent) editTitle();
   }, 60);
 }
 
@@ -841,6 +855,12 @@ const showTitle = () => document.body.classList.remove('typing');
 document.addEventListener('pointermove', showTitle, { passive: true });
 document.addEventListener('pointerdown', showTitle, { passive: true });
 $('#title').addEventListener('input', () => { $('#title-top').textContent = $('#title').value; });
+// 아래 바 문서 제목: 평소엔 읽기 전용, 두 번 연속 누르면 고치기. 끝나면(포커스 빠지면) 다시 읽기 전용
+const titleIn = $('#title');
+const editTitle = () => { titleIn.readOnly = false; titleIn.classList.add('editing'); titleIn.focus(); titleIn.select(); };
+titleIn.readOnly = true;
+titleIn.addEventListener('click', e => { if (titleIn.readOnly && dblTap('doc-title', e)) editTitle(); });
+titleIn.addEventListener('blur', () => { titleIn.readOnly = true; titleIn.classList.remove('editing'); });
 $('#title').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ui.segs[0]?.focus(); }
 });
@@ -903,7 +923,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.1.20';
+const APP_VERSION = '1.1.21';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {

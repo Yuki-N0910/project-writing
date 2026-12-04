@@ -227,9 +227,14 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
         b.onclick = e => {
           if (swipe.consumeClick(wrap)) return;
           if (t.isContentEditable) return;
-          // 제목 글자를 누르면 그 자리에서 이름 바꾸기 (화면 키보드가 올라옴), 나머지 부분을 누르면 대화 열기
-          if (e.target.closest('.chat-sess-title')) { editInPlace(t, s); return; }
-          current = s.id; history = s.messages || []; render();
+          // 제목 글자를 두 번 연속 누르면 그 자리에서 이름 바꾸기. 한 번이면 0.3초 뒤 대화 열기 (나머지 부분은 바로 열기)
+          const open = () => { current = s.id; history = s.messages || []; render(); };
+          if (e.target.closest('.chat-sess-title')) {
+            if (b._openT) { clearTimeout(b._openT); b._openT = 0; editInPlace(t, s); return; }
+            b._openT = setTimeout(() => { b._openT = 0; if (!t.isContentEditable) open(); }, 300);
+            return;
+          }
+          open();
         };
         del.onclick = () => {
           wrap.style.height = wrap.offsetHeight + 'px'; wrap.offsetHeight;
@@ -357,7 +362,13 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     if (isRepeatChar(e)) { e.preventDefault(); input.setRangeText(e.key, input.selectionStart, input.selectionEnd, 'end'); autosize(); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); ask(); }
   });
-  titleEl.onclick = () => { const s = sessions.find(x => x.id === current); if (s) editInPlace(titleEl, s); };
+  // 대화 안 제목: 두 번 연속 눌러야 이름 바꾸기
+  let titleT = 0;
+  titleEl.onclick = () => {
+    if (titleEl.isContentEditable) return;
+    if (Date.now() - titleT < 400) { titleT = 0; const s = sessions.find(x => x.id === current); if (s) editInPlace(titleEl, s); }
+    else titleT = Date.now();
+  };
   send.onclick = () => (busy ? busy.abort() : ask());
   back.onclick = () => { if (busy) busy.abort(); current = null; history = []; render(); };
   // 접기: 접으면 'AI'와 접기 버튼만 보임
