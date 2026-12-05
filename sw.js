@@ -1,6 +1,6 @@
 // 앱 화면 파일을 기기에 저장해서 오프라인에서도 열리게 한다. (원고는 IndexedDB에 따로 저장됨)
-const CACHE = 'writer-v1100';
-const FILES = ['./', 'index.html', 'style.css', 'js/app.js', 'js/store.js', 'js/db.js', 'js/sync.js', 'js/drive.js', 'js/chat.js', 'js/scriv.js', 'js/images.js', 'js/writing.js', 'js/talk.js', 'js/talkdata.js', 'js/vendor-avatar.js', 'js/vendor-zip.js', 'js/vendor-cm.js',
+const CACHE = 'writer-v1110';
+const FILES = ['./', 'index.html', 'style.css', 'js/app.js', 'js/store.js', 'js/db.js', 'js/sync.js', 'js/drive.js', 'js/chat.js', 'js/scriv.js', 'js/images.js', 'js/writing.js', 'js/talk.js', 'js/talkdata.js', 'js/talkbook.js', 'js/vendor-avatar.js', 'js/vendor-zip.js', 'js/vendor-cm.js',
   'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 // 깃허브 페이지는 중간 서버(CDN)에 파일을 최대 10분 보관함 → 주소에 매번 다른 꼬리표를 붙여 원본에서 바로 받음

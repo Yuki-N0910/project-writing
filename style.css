@@ -981,3 +981,33 @@ body.typewriter #editor.single .cm-content { padding-bottom: 55vh !important; }
 .talk-banner .inline-ok { min-height: 32px; padding: 0 12px; font-size: 13px; color: var(--text); flex: none; }
 .talk-log > .talk-banner:first-child { margin-top: 0; }
 .talk-log > .talk-banner:first-child + * { margin-top: auto; }
+
+/* ── Talk: 원고에서 인물 찾기 · 줄거리 (1.11.0) ── */
+.talk-doc-ic { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; color: var(--muted);
+  background: color-mix(in srgb, var(--text) 5%, transparent); }
+.talk-doc-ic svg { width: 20px; height: 20px; }
+.talk-find .talk-name { flex: none; max-width: 100%; }
+.talk-plot-row { display: flex; align-items: center; gap: 4px; }
+.talk-plot-row .talk-row { flex: 1; min-width: 0; }
+.talk-more { flex: none; min-height: 32px; padding: 0 12px; margin-right: 6px; font-size: 13px; color: var(--text); }
+.talk-list-banner { margin: 4px 2px 6px; }
+.talk-list-empty { margin-top: 8px; }
+.talk-title-plain { display: inline-flex; align-items: center; min-height: 32px; padding: 0 6px; font-size: 13px; font-weight: 500; color: var(--text); }
+/* 추천 목록 */
+.talk-find-list { display: flex; flex-direction: column; gap: 2px; max-height: min(52vh, 460px); overflow-y: auto; -webkit-overflow-scrolling: touch;
+  margin: 4px -6px 0; padding: 2px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.talk-find-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 6px 8px; border-radius: 8px; text-align: left; color: var(--text); }
+@media (hover: hover) { .talk-find-row:not(.has):hover { background: color-mix(in srgb, var(--sel) 55%, transparent); } }
+.talk-find-row[aria-checked="true"] .talk-pick-chk { background: var(--text); box-shadow: none; }
+.talk-find-row[aria-checked="true"] .talk-pick-chk svg { opacity: 1; }
+.talk-find-row.has { cursor: default; }
+.talk-find-row.has .talk-pick-chk { opacity: .45; }
+.talk-find-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.talk-find-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.talk-find-top b { font-size: 14.5px; font-weight: 600; white-space: nowrap; }
+.talk-find-full { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.talk-find-tag { flex: none; margin-left: auto; font-size: 11.5px; color: var(--muted); padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.talk-find-why { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.talk-find-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.talk-find-count { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.talk-find-foot .inline-ok { min-height: 36px; padding: 0 16px; font-size: 14px; color: var(--text); }

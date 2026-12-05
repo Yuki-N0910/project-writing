@@ -1,12 +1,12 @@
 // Talk 대화 기록 (드라이브 '{인물} 대화.json'). 메시지는 한 줄에 하나씩 적어 사람이 열어 봐도 읽히게.
-// { character, memory, memoryUpTo, memoryAt, cleared, messages: [{ id, from: 'me' | 'char', text, at }] }
+// { character, memory, memoryUpTo, memoryAt, cleared, messages: [{ id, from: 'me' | 'char' | 'sys', text, at }] }  (sys: '이제 26화까지 알아요' 같은 구분 줄)
 //  - memory: 오래된 대화를 줄인 기억 (memoryUpTo까지의 메시지를 요약)
 //  - cleared: '대화 지우기'를 한 시각. 그 전 메시지는 합칠 때도 되살아나지 않음
 
 export function parseChat(text) {
   let d = {};
   try { d = text ? JSON.parse(text) : {}; } catch { d = {}; }
-  const messages = Array.isArray(d.messages) ? d.messages.filter(m => m && m.id && typeof m.text === 'string' && (m.from === 'me' || m.from === 'char')) : [];
+  const messages = Array.isArray(d.messages) ? d.messages.filter(m => m && m.id && typeof m.text === 'string' && (m.from === 'me' || m.from === 'char' || m.from === 'sys')) : [];
   return { character: d.character || '', memory: d.memory || '', memoryUpTo: d.memoryUpTo || '', memoryAt: d.memoryAt || 0, cleared: d.cleared || 0, messages };
 }
 

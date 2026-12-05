@@ -6,6 +6,7 @@ import { db } from './db.js';
 import { drive, AuthError } from './drive.js';
 import { mergeLog } from './writing.js';
 import { mergeChat } from './talkdata.js';
+import { mergeMemo } from './talkbook.js';
 
 let running = null;
 let again = false;
@@ -18,10 +19,10 @@ function setStatus(state, detail = '') {
   statusListeners.forEach(fn => fn(status));
 }
 
-const fileName = n => (n.type !== 'doc' ? n.title : n.chatOf ? `${n.title}.json` : n.note && n.parentId == null ? `${n.title}.md` : `${n.title}.txt`); // AI 지침은 .md, Talk 대화 기록은 .json
+const fileName = n => (n.type !== 'doc' ? n.title : n.chatOf || n.tk === 'memo' ? `${n.title}.json` : n.note && n.parentId == null ? `${n.title}.md` : `${n.title}.txt`); // AI 지침은 .md, Talk 대화 기록은 .json
 // Talk: 드라이브 파일 속성 ↔ 노드 (인물 성별·얼굴·참고 원고 범위, 대화 기록이 누구 것인지)
-const talkProps = n => ({ talk: n.talk ? '1' : '', char: n.char ? '1' : '', chatOf: n.chatOf || '', gender: n.gender || '', seed: n.seed || '', rfrom: n.rfrom || '', rto: n.rto || '', len: n.len || '' });
-const talkFromProps = (n, p) => { n.talk = p.talk === '1'; n.char = p.char === '1'; n.chatOf = p.chatOf || null; n.gender = p.gender || ''; n.seed = p.seed || ''; n.rfrom = p.rfrom || null; n.rto = p.rto || null; n.len = p.len || ''; };
+const talkProps = n => ({ talk: n.talk ? '1' : '', char: n.char ? '1' : '', chatOf: n.chatOf || '', gender: n.gender || '', seed: n.seed || '', rfrom: n.rfrom || '', rto: n.rto || '', len: n.len || '', tk: n.tk || '' });
+const talkFromProps = (n, p) => { n.talk = p.talk === '1'; n.char = p.char === '1'; n.chatOf = p.chatOf || null; n.gender = p.gender || ''; n.seed = p.seed || ''; n.rfrom = p.rfrom || null; n.rto = p.rto || null; n.len = p.len || ''; n.tk = p.tk || ''; };
 const stripExt = name => name.replace(/\.(txt|md|json)$/, '');
 const stamp = () => new Date().toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -46,8 +47,8 @@ const setBase = (id, text) => db.setMeta('base:' + id, text);
 //  - 같은 곳을 다르게 고쳤을 때만 → 사본
 async function resolve(node, remoteText, mine, editor) {
   if (remoteText === mine) return 'same';
-  if (node.chatOf) { // Talk 대화 기록: 양쪽 메시지를 id로 합침 (사본을 만들지 않음)
-    const merged = mergeChat(mine, remoteText);
+  if (node.chatOf || node.tk === 'memo') { // Talk 대화 기록은 메시지 단위로, 분석 메모는 묶음 단위로 합침 (사본을 만들지 않음)
+    const merged = node.chatOf ? mergeChat(mine, remoteText) : mergeMemo(mine, remoteText);
     if (merged === remoteText) { await store.applyRemote(node, remoteText); await setBase(node.id, remoteText); store.notify('remote', node.id); return 'theirs'; }
     await store.applyRemote(node, merged); node.dirty = true; await store.applyRemote(node); store.notify('remote', node.id); return 'merged';
   }

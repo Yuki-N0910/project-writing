@@ -30,7 +30,7 @@ export function countChars(text) {
 
 function emit(kind, id) { listeners.forEach(fn => fn(kind, id)); }
 // 숨은 노드: 폴더 메모, Talk 폴더·인물·대화. 원고 목록·글자 수·찾기·통계에는 안 나오고 드라이브에만 같이 올라감
-export const isHidden = n => !!(n.note || n.talk || n.char || n.chatOf);
+export const isHidden = n => !!(n.note || n.talk || n.char || n.chatOf || n.tk); // tk: Talk 줄거리('plot')·분석 메모('memo')
 
 export const store = {
   on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
@@ -250,7 +250,7 @@ export const store = {
       nodes: this.all().filter(n => !n.deleted).map(n => ({
         id: n.id, parentId: n.parentId, type: n.type, title: n.title, order: n.order,
         icon: n.icon || undefined, color: n.color || undefined, note: n.note || undefined,
-        talk: n.talk || undefined, char: n.char || undefined, chatOf: n.chatOf || undefined, gender: n.gender || undefined, seed: n.seed || undefined, rfrom: n.rfrom || undefined, rto: n.rto || undefined, len: n.len || undefined,
+        talk: n.talk || undefined, char: n.char || undefined, chatOf: n.chatOf || undefined, gender: n.gender || undefined, seed: n.seed || undefined, rfrom: n.rfrom || undefined, rto: n.rto || undefined, len: n.len || undefined, tk: n.tk || undefined,
         text: n.type === 'doc' ? (contents.get(n.id) ?? null) : undefined,
       })),
     };
@@ -272,7 +272,7 @@ export const store = {
       await this.save(created, { silent: true });
       if (n.type === 'doc' && n.text) await this.setText(created.id, n.text);
       idMap.set(n.id, created.id);
-      if (n.talk || n.char || n.chatOf) { Object.assign(created, { talk: n.talk, char: n.char, gender: n.gender, seed: n.seed, len: n.len, _chatOf: n.chatOf, _rfrom: n.rfrom, _rto: n.rto }); }
+      if (n.talk || n.char || n.chatOf || n.tk) { Object.assign(created, { talk: n.talk, char: n.char, tk: n.tk, gender: n.gender, seed: n.seed, len: n.len, _chatOf: n.chatOf, _rfrom: n.rfrom, _rto: n.rto }); }
     }
     // Talk 인물·대화가 가리키는 id를 새 id로 (모두 만든 뒤에)
     for (const c of nodes.values()) {
