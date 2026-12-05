@@ -996,7 +996,13 @@ export function initTalk(h) {
       el('div', { class: 'talk-set-row' }, el('span', { class: 'talk-range-lbl', text: '원고' }), ...pick.row), pick.list,
       el('p', { class: 'talk-set-desc', text: '범위를 바꾸면 ‘분석 이어서’로 반영해요. 이미 읽은 회차는 다시 읽지 않아요.' }),
       act('분석 이어서', () => findPeople(w, { range: { rfrom: p.rfrom || null, rto: p.rto || null }, more: true })),
-      act('인물 다시 고르기', () => findPeople(w, { range: { rfrom: p.rfrom || null, rto: p.rto || null }, more: true, repick: true })));
+      act('인물 다시 고르기', () => findPeople(w, { range: { rfrom: p.rfrom || null, rto: p.rto || null }, more: true, repick: true })),
+      // 읽어 둔 메모를 버리고 범위 원고를 처음부터 다시 읽음 (결과가 이상할 때)
+      act('처음부터 다시 분석', async () => {
+        if (!(await confirmBox('처음부터 다시 분석할까요?', '읽어 둔 메모를 버리고 범위의 원고를 처음부터 다시 읽어요. 몇 분 걸리고 API 비용이 들어요. 있는 대화방과 대화는 그대로 두고, Who is에는 새로 찾은 내용을 보태요.', '다시 분석'))) return;
+        await putMemo(w, { groups: {} });
+        findPeople(w, { range: { rfrom: p.rfrom || null, rto: p.rto || null }, more: true, repick: true });
+      }));
     openMenu(setBtn, [pop]);
   }
 
