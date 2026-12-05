@@ -325,6 +325,10 @@ html.no-select, html.no-select * { -webkit-user-select: none !important; user-se
 body.measuring .measure-handle::after { opacity: .6; }
 body.measuring, body.measuring * { cursor: col-resize !important; user-select: none !important; -webkit-user-select: none !important; }
 #doc-head[hidden] ~ .measure-handle { display: none; }
+/* 마우스: 손잡이 위에 올리면 선이 옅게 보여 잡을 수 있는 곳임을 알림 */
+@media (hover: hover) and (pointer: fine) { .measure-handle:hover::after { opacity: .3; } }
+/* 휴대폰(세로 폭 600 미만, 눕혔을 때 높이 500 미만의 터치 화면)에선 폭 조절을 뺌. 폴드 안쪽 화면·아이패드는 그대로 */
+@media (max-width: 599px), (max-height: 499px) and (pointer: coarse) { .measure-handle { display: none; } }
 
 /* AI 패널 머리줄: 폴더처럼 접기 화살표 + AI, 대화 안에서는 목록으로 돌아가는 화살표 */
 .chat-fold { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); padding: 0 8px; min-height: var(--tap); }

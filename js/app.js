@@ -590,7 +590,7 @@ function attachMouseControl(view) {
   const wrapEl = document.getElementById('main'); // 편집 영역 + 양옆 폭 손잡이 자리까지
   const marginDown = e => {
     if (dom.contains(e.target) || e.target.closest('.cm-panels, .folder-head, #bottombar, #doc-head, button, input')) return;
-    if (e.target.closest('.measure-handle') && e.pointerType !== 'mouse') return; // 폭 손잡이는 손가락용. 마우스·트랙패드는 그 자리에서도 글자 선택
+    if (e.target.closest('.measure-handle')) return; // 폭 손잡이: 손가락이든 마우스든 폭 조절 (1.6.2: 마우스는 글자 선택으로 빠져 PC에서 안 되던 것)
     down(e);
   };
   wrapEl.addEventListener('pointerdown', marginDown, sig);
@@ -1278,7 +1278,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.6.1';
+const APP_VERSION = '1.6.2';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
