@@ -858,9 +858,12 @@ const trtKeys = EditorView.domEventHandlers({
     return false;
   },
   beforeinput(e, view) {
-    if (e.inputType === 'deleteContentBackward') return backAtMark(view, e);
-    if (e.inputType === 'deleteContentForward') return delAtMark(view, e);
-    return false;
+    let done = false;
+    if (e.inputType === 'deleteContentBackward') done = backAtMark(view, e);
+    else if (e.inputType === 'deleteContentForward') done = delAtMark(view, e);
+    // iPad: 에디터가 붙잡아 둔 지우기 키를 0.05초 뒤 다시 보내 한 칸 더 지움 → 앱이 처리했으면 버림
+    if (done && view.inputState) view.inputState.pendingIOSKey = undefined;
+    return done;
   },
 });
 const trtGuard = EditorState.changeFilter.of(tr => {
@@ -1256,7 +1259,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.4.5';
+const APP_VERSION = '1.4.6';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
