@@ -406,6 +406,7 @@ export function initTalk(h) {
   }
 
   async function openRoom(id) {
+    anaWarn.delete(workOf(id)); // '정리하지 못한 인물' 안내는 대화방을 열면 거둠
     room = id; tab = 'talk'; await render();
     const c = store.get(id);
     if (c?.hello) { delete c.hello; await store.save(c, { silent: true }); if ((await store.getText(c.id)).trim()) opener(c); } // '원고에서 인물 찾기'로 만든 인물: 대화방을 처음 열 때 먼저 인사
@@ -434,6 +435,35 @@ export function initTalk(h) {
   //  - 서버가 붐비거나(429·5xx) 연결이 끊기면 잠시 뒤 다시 (앱을 벗어나 끊겼으면 돌아올 때까지 기다렸다가)
   //  - 길이 한도(max_tokens)에 걸려 잘리면 끊긴 답 + '이어 써' 사용자 메시지로 이어 받음 (최신 모델은 prefill을 400으로 거절)
   //  - 원고는 캐시해 두어, 이어 받을 때 다시 읽는 값이 거의 들지 않게 함
+  // 걸린 시간 · 남은 시간: 묶음 하나 읽는 데·하나 정리하는 데 걸린 시간을 재서 남은 일에 곱함.
+  //  처음엔 이 기기에서 지난번에 잰 속도(없으면 기본값)로, 하나라도 끝나면 이번에 잰 속도로
+  const SPEED_KEY = 'writer.talkSpeed';
+  const speeds = () => { try { return { read: 90000, write: 45000, ...JSON.parse(localStorage.getItem(SPEED_KEY) || '{}') }; } catch { return { read: 90000, write: 45000 }; } };
+  const avg = a => (a?.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+  function keepSpeeds(st) {
+    const sp = speeds(), r = avg(st.dReads), w = avg(st.dWrites);
+    if (r) sp.read = Math.round(sp.read * 0.3 + r * 0.7);
+    if (w) sp.write = Math.round(sp.write * 0.3 + w * 0.7);
+    localStorage.setItem(SPEED_KEY, JSON.stringify({ read: sp.read, write: sp.write }));
+  }
+  const timing = (extra = {}) => ({ start: Date.now(), phaseStart: Date.now(), phaseNew: 0, dReads: [], dWrites: [], after: 1, ...extra });
+  const nextPhase = (st, phase) => { st.phase = phase; st.phaseStart = Date.now(); st.phaseNew = 0; };
+  const fmtTook = ms => { const t = Math.floor(ms / 1000); return t < 60 ? `${t}초` : `${Math.floor(t / 60)}분 ${t % 60}초`; };
+  function leftMs(st) {
+    const sp = speeds(), dr = avg(st.dReads) || sp.read, dw = avg(st.dWrites) || sp.write, now = Date.now();
+    const rest = Math.max(0, st.total - st.done);
+    // 이번 단계에서 하나라도 끝났으면 실제 처리 속도(동시에 읽는 것 포함)로, 아니면 한 번에 셋씩 × 하나 걸리는 시간
+    const phaseLeft = (d) => (st.phaseNew ? rest * (now - st.phaseStart) / st.phaseNew : Math.max(Math.ceil(rest / SCAN_PAR) * d - (now - st.phaseStart), d * 0.2));
+    if (st.phase === 'read') return phaseLeft(dr) + st.after * dw;
+    return phaseLeft(dw);
+  }
+  const fmtLeft = ms => (ms < 15000 ? '곧 끝나요' : ms < 60000 ? '1분 안쪽 남음' : `약 ${Math.ceil(ms / 60000)}분 남음`);
+  const timeText = st => ` · ${fmtTook(Date.now() - st.start)} · ${st.retry || fmtLeft(leftMs(st))}`;
+  // 1초마다 진행 줄의 시간만 바꿈 (줄을 통째로 다시 그리지 않음)
+  function ticker(key, textOf) {
+    const id = setInterval(() => { const t = textOf(); if (!t) return clearInterval(id); document.querySelectorAll(`[data-live="${key}"]`).forEach(e => { if (e.textContent !== t) e.textContent = t; }); }, 1000); // 끝났으면 스스로 멈춤
+    return () => clearInterval(id);
+  }
   function asker(state, redraw, tick) {
     const ctl = state.ctl;
     const retrying = async run => {
@@ -447,6 +477,7 @@ export function initTalk(h) {
       }
     };
     const ask1 = async (system, user, tokens) => {
+      if (!user?.trim()) return ''; // 빈 내용은 API가 400으로 거절함
       let out = '';
       for (let k = 0; k < 3; k++) {
         const msgs = [{ role: 'user', content: [{ type: 'text', text: user, cache_control: { type: 'ephemeral' } }] }];
@@ -488,7 +519,8 @@ export function initTalk(h) {
     if (!resume || !saved || saved.sig !== sig || saved.total !== chunks.length) saved = { sig, total: chunks.length, notes: [], replace, greet };
     saved.notes = chunks.map((_, k) => saved.notes[k] ?? null);
     const ctl = new AbortController();
-    const state = { done: doneOf(saved), total: chunks.length, phase: 'read', got: 0, retry: '', ctl };
+    const state = { done: doneOf(saved), total: chunks.length, phase: 'read', got: 0, retry: '', ctl, ...timing({ after: 1 }) };
+    const stopTick = ticker('scan:' + c.id, () => scans.get(c.id) === state && scanLine(state));
     scans.set(c.id, state);
     let tickT = 0; const tick = () => { if (!tickT) tickT = setTimeout(() => { tickT = 0; if (scans.get(c.id) === state) redrawScan(c); }, 400); };
     redrawScan(c);
@@ -502,7 +534,8 @@ export function initTalk(h) {
       const worker = async () => {
         while (todo.length && !ctl.signal.aborted) {
           const k = todo.shift();
-          const note = await ask1(EXTRACT(name), chunks[k], 6000);
+          const t0 = Date.now(), note = await ask1(EXTRACT(name), chunks[k], 6000);
+          state.dReads.push(Date.now() - t0); state.phaseNew++;
           if (ctl.signal.aborted) return;
           saved.notes[k] = note; keep(); state.done++; tick();
         }
@@ -511,8 +544,9 @@ export function initTalk(h) {
       const useful = saved.notes.filter(n => n && !/^없음[.\s]*$/.test(n));
       if (!useful.length) { localStorage.removeItem(scanKey(c.id)); scanErr.set(c.id, `참고 원고에서 ‘${name}’${jo(name, '을', '를').slice(name.length)} 찾지 못했어요. 이름이 원고와 같은지, 참고 원고 범위가 맞는지 확인해 주세요.`); return; }
       // 2단계: 하나로 합쳐 정해진 모양으로 (조각이 하나여도 모양을 맞추려고 거침)
-      state.phase = 'compose'; state.got = 0; redrawScan(c);
-      const summary = await ask1(COMPOSE(name, c.gender), useful.map((n, i) => `# 부분 ${i + 1}\n${n}`).join('\n\n'), 8000);
+      nextPhase(state, 'compose'); state.done = 0; state.total = 1; redrawScan(c);
+      const t1 = Date.now(), summary = await ask1(COMPOSE(name, c.gender), useful.map((n, i) => `# 부분 ${i + 1}\n${n}`).join('\n\n'), 8000);
+      state.dWrites.push(Date.now() - t1); keepSpeeds(state);
       const text = cleanSummary(summary, name);
       if (!text) throw new Error('정리한 내용이 비어 있어요.');
       const now = (await store.getText(c.id)).trim();
@@ -524,7 +558,7 @@ export function initTalk(h) {
       if (greet || saved.greet) { scans.delete(c.id); opener(c); } // 새 인물: 정리가 끝나면 먼저 말을 걺
     } catch (e) {
       if (e.name !== 'AbortError') scanErr.set(c.id, `원고 정리가 ${state.total > 1 && state.phase === 'read' ? `${state.done}/${state.total}에서 ` : ''}멈췄어요. ${e.message || ''}`.trim());
-    } finally { release(); clearTimeout(tickT); scans.delete(c.id); redrawScan(c); }
+    } finally { release(); stopTick(); clearTimeout(tickT); scans.delete(c.id); redrawScan(c); }
   }
   // 1단계 지시: 원고 조각에서 이 인물에 대한 사실 모으기
   const EXTRACT = name => [
@@ -575,6 +609,7 @@ export function initTalk(h) {
      회차가 늘면 '분석 이어서': 새로 생기거나 바뀐 묶음만 읽고, 줄거리는 다시 쓰고, Who is에는 새 사실만 보탬 */
   const ana = new Map();    // 작품 id → 분석 진행 { phase, done, total, got, retry, ctl }
   const anaErr = new Map(); // 작품 id → 실패 글
+  const anaWarn = new Map(); // 작품 id → 끝났지만 일부 인물을 못 정리했을 때
   const tkNode = (w, kind) => { const f = talkFolder(w); return f ? store.children(f.id, { notes: true }).find(n => n.tk === kind && !n.deleted) : null; };
   const plotOf = w => tkNode(w, 'plot');
   async function getMemo(w) { const n = tkNode(w, 'memo'); return parseMemo(n ? await store.getText(n.id) : ''); }
@@ -646,6 +681,8 @@ export function initTalk(h) {
   const docLen = (groups, id) => { for (const g of groups) for (const part of g.sig.split(',')) { const [i, len] = part.split(':'); if (i === id) return len; } return ''; };
   // 인물 메모: only(회차 제목 Set)가 있으면 그 회차 표시가 붙은 줄만 (이어서 분석 때 새 회차 사실만)
   const tagged = (line, only) => { const m = line.match(/\[([^\]\n]{1,30})\]\s*$/); return !m || only.has(m[1].trim()); };
+  // [인물] 메모가 없는 인물은 등장 기록(회차·비중·대사)으로라도 정리할 거리를 줌
+  const appearNotes = p => [...p.eps].map(([ep, s]) => `- ${ep}: ${s.role}${s.lines && s.lines !== '없음' ? `, 대사 ${s.lines}` : ''}${s.pov ? ', 시점 인물' : ''}`).join('\n');
   const personNotes = (p, only) => [
     ...p.notes.map(n => ({ where: n.where, lines: only ? n.lines.filter(l => tagged(l, only)) : n.lines })).filter(n => n.lines.length && (!only || n.where.some(t => only.has(t))))
       .map(n => `# ${n.where.join(', ')}\n${n.lines.join('\n')}`),
@@ -664,13 +701,15 @@ export function initTalk(h) {
     const freshDocs = new Set(docs.filter(d => !before.has(d.id + ':' + docLen(groups, d.id))).map(d => d.title)); // 이번에 처음 읽는(또는 고쳐 쓴) 회차
     const todo = groups.filter(g => !memo.groups[g.sig]?.text);
     const ctl = new AbortController();
-    const state = { phase: 'read', done: groups.length - todo.length, total: groups.length, got: 0, retry: '', ctl };
+    const state = { phase: 'read', done: groups.length - todo.length, total: groups.length, got: 0, retry: '', ctl, ...timing({ after: 3 }) }; // 읽은 뒤 정리는 보통 셋씩 세 번 (인물 8명 + 줄거리)
+    state.stopTick = ticker('ana:' + w, () => ana.get(w) === state && anaLine(state));
     ana.set(w, state);
     let tickT = 0; const tick = () => { if (!tickT) tickT = setTimeout(() => { tickT = 0; if (ana.get(w) === state) redrawAna(w); }, 400); };
     redrawAna(w);
     const { ask1, pool } = asker(state, () => redrawAna(w), tick);
     await pool(todo, SCAN_PAR, async g => {
-      const text = await ask1(ANALYZE(), g.text, 8000);
+      const t0 = Date.now(), text = await ask1(ANALYZE(), g.text, 8000);
+      state.dReads.push(Date.now() - t0); state.phaseNew++;
       if (ctl.signal.aborted) return;
       memo.groups[g.sig] = { at: Date.now(), docs: g.docs.map(d => d.id), text };
       await putMemo(w, memo); state.done++; tick();
@@ -712,7 +751,7 @@ export function initTalk(h) {
   // 원고에서 인물 찾기 / 분석 이어서
   async function findPeople(w, { range = null, more = false, repick = false } = {}) {
     if (ana.has(w)) return;
-    anaErr.delete(w);
+    anaErr.delete(w); anaWarn.delete(w);
     if (!chatPrefs.key()) { anaErr.set(w, '원고를 읽으려면 설정 → 연결 키에 Claude API 키가 필요해요.'); redrawAna(w); return; }
     let plot = plotOf(w);
     if (!range) range = plot ? { rfrom: plot.rfrom || null, rto: more ? null : plot.rto || null } : { rfrom: null, rto: null };
@@ -725,7 +764,7 @@ export function initTalk(h) {
       const N = r.docs.length, last = r.docs.at(-1).title;
       const freshTitles = r.freshDocs;
       // 2단계: 줄거리 쓰기 (고르는 동안 미리) + 인물 고르기
-      state.phase = 'pick'; redrawAna(w);
+      nextPhase(state, 'pick'); redrawAna(w);
       const plotText = (async () => {
         const top = r.people.slice(0, 12).map(p => p.name !== p.call ? `${p.call}(${p.name})` : p.call).join(', ');
         const input = [`# 주요 인물\n${top}`,
@@ -740,7 +779,7 @@ export function initTalk(h) {
       // 이미 있는 인물도 이번 분석의 중요도 순서로 (Character Profile 순서)
       for (const c of people(w)) { const p = r.people.find(p => p.names.has(c.title) || p.call === c.title); const rank = p ? String(r.people.indexOf(p) + 1) : ''; if (p && (c.rank !== rank || (!c.full && p.name !== p.call))) { c.rank = rank; c.full ||= p.name !== p.call ? p.name : ''; await store.save(c, { silent: true }); } }
       // 3단계: 대화방 · Who is · 줄거리
-      state.phase = 'write'; state.done = 0; state.got = 0;
+      nextPhase(state, 'write'); state.done = 0; state.got = 0;
       const targets = [];
       for (const p of chosen || []) {
         const f = await ensureFolder(w);
@@ -756,7 +795,10 @@ export function initTalk(h) {
         if (p && personNotes(p, freshTitles).replace(/^# 관계\n.*/s, '').trim()) targets.push({ c, p, mode: 'merge' });
       }
       state.total = targets.length + 1; redrawAna(w); if (!room) renderList();
+      state.phaseStart = Date.now();
+      const failedPeople = [];
       await r.pool([{ plot: true }, ...targets], SCAN_PAR, async t => {
+        const t0 = Date.now();
         if (t.plot) {
           const text = await plotText;
           plot = plotOf(w);
@@ -766,32 +808,36 @@ export function initTalk(h) {
           Object.assign(plot, { rfrom: range.rfrom || null, rto: range.rto || null }); await store.save(plot, { silent: true });
           await store.setText(plot.id, text);
           if (who?.id === plot.id) { who.ed.value = text; }
-        } else {
+        } else try {
           const now = (await store.getText(t.c.id)).trim();
-          const notes = personNotes(t.p, t.mode === 'merge' ? freshTitles : null);
+          let notes = personNotes(t.p, t.mode === 'merge' ? freshTitles : null);
+          if (!notes.trim() && t.mode === 'new') notes = `# 이름\n${[...t.p.names].join(', ')}\n\n# 등장\n${appearNotes(t.p)}`;
           const text = now
             ? cleanSummary(await r.ask1(MERGE(t.c.title), `# 지금 정리\n${now}\n\n# 새 회차에서 모은 내용\n${notes}`, 6000), t.c.title)
             : cleanSummary(await r.ask1(COMPOSE(t.c.title, t.c.gender), notes, 6000), t.c.title);
           if (text) await store.setText(t.c.id, text);
           if (t.mode === 'merge') { const chat = await getChat(t.c); if (chat.messages.length) { chat.messages.push({ id: msgId(), from: 'sys', text: `이제 ‘${last}’까지 알아요`, at: new Date().toISOString() }); await putChat(t.c, chat); } }
           if (who?.id === t.c.id) { who.ed.value = await store.getText(t.c.id); }
-        }
-        state.done++; redrawAna(w);
+        } catch (e) { if (e.name === 'AbortError') throw e; failedPeople.push(`${t.c.title}(${e.message || '오류'})`); } // 한 사람이 실패해도 나머지·줄거리는 끝까지
+        state.dWrites.push(Date.now() - t0); state.phaseNew++; state.done++; redrawAna(w);
       });
+      keepSpeeds(state);
+      if (failedPeople.length) anaWarn.set(w, `정리하지 못한 인물: ${failedPeople.join(', ')}. 그 인물 대화방의 Who is에서 ‘원고에서 정리하기’로 다시 할 수 있어요.`);
       sync.soon(1000);
       h.placeProfile?.(); // 처음 분석이 끝나면 Character Profile 탭이 생김
     } catch (e) {
+      state ||= ana.get(w); // 읽는 중에 멈췄으면 아직 state를 못 받았음
       if (e.name !== 'AbortError') anaErr.set(w, `원고 분석이 ${state?.phase === 'read' ? `${state.done}/${state.total}에서 ` : ''}멈췄어요. ${e.message || ''}`.trim());
-    } finally { release(); ana.delete(w); redrawAna(w); }
+    } finally { release(); state?.stopTick?.(); ana.delete(w); redrawAna(w); }
   }
+  const anaLine = st => (st.phase === 'pick' ? '읽은 내용에서 인물 고르는 중' : (st.phase === 'read' ? `원고 읽는 중 ${st.done}/${st.total}` : `줄거리와 인물 정리하는 중 ${st.done}/${st.total}`) + timeText(st));
   function anaView(w) {
     const st = ana.get(w), err = anaErr.get(w);
     if (st) {
-      const got = st.got > 0 && !st.retry && st.phase !== 'pick' ? ` · ${st.got.toLocaleString()}자` : '';
-      const base = st.phase === 'read' ? `원고 읽는 중 ${st.done}/${st.total}${got}` : st.phase === 'pick' ? '읽은 내용에서 인물 고르는 중' : `줄거리와 인물 정리하는 중 ${st.done}/${st.total}${got}`;
-      return { busy: true, text: st.retry ? `${base} · ${st.retry}` : base };
+      return { busy: true, live: 'ana:' + w, text: anaLine(st) };
     }
     if (err) return { bad: true, text: err, btn: ['다시 하기', () => findPeople(w, { more: !!plotOf(w) })] };
+    if (anaWarn.has(w)) return { bad: true, text: anaWarn.get(w) };
     return null;
   }
   async function redrawAna(w) {
@@ -923,15 +969,14 @@ export function initTalk(h) {
     const sc = scans.get(c.id), err = scanErr.get(c.id), half = savedScan(c.id);
     const resume = () => scanBook(c, { resume: true });
     if (sc) {
-      const got = sc.got > 0 && !sc.retry ? ` · ${sc.got.toLocaleString()}자` : '';
-      const base = sc.phase === 'compose' ? `정리 합치는 중${got}` : `원고 읽는 중 ${sc.done}/${sc.total}${got}`;
-      return { busy: true, text: sc.retry ? `${base} · ${sc.retry}` : base };
+      return { busy: true, live: 'scan:' + c.id, text: scanLine(sc) };
     }
     if (err) return { bad: true, text: err, btn: half ? ['이어서 정리', resume] : ['다시 정리', () => scanBook(c)] };
     if (half) return { text: `원고 정리가 중간에 멈췄어요 (${doneOf(half)}/${half.total})`, btn: ['이어서 정리', resume] }; // 앱을 닫는 등으로 끊김
     return null;
   }
-  const viewEls = v => [el('span', { class: 'talk-scan-msg' }, ...(v.busy ? [el('span', { class: 'talk-scan-dot' })] : []), v.text), // 점은 글 첫 줄 옆에 붙음
+  const scanLine = sc => (sc.phase === 'compose' ? '정리 합치는 중' : `원고 읽는 중 ${sc.done}/${sc.total}`) + timeText(sc);
+  const viewEls = v => [el('span', { class: 'talk-scan-msg' }, ...(v.busy ? [el('span', { class: 'talk-scan-dot' })] : []), el('span', { ...(v.live ? { 'data-live': v.live } : {}), text: v.text })), // 점은 글 첫 줄 옆에 붙음
     v.btn ? el('button', { type: 'button', class: 'inline-ok', text: v.btn[0], onclick: v.btn[1] }) : null].filter(Boolean);
   function scanStatus(c) {
     const st = who?.id === c.id && who.status; if (!st) return;

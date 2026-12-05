@@ -64,16 +64,19 @@ export function parseExtract(text, docs = []) {
   };
   const epOf = raw => matchEp(raw) || docs[0]?.title || clean(raw);
   for (const raw of (text || '').split('\n')) {
-    const line = raw.trim(); if (!line) continue;
-    const head = line.match(/^\[(등장|인물|관계|줄거리)\]$/) || line.match(/^#+\s*(등장|인물|관계|줄거리)\s*$/);
-    if (head) { sec = head[1]; person = null; continue; }
+    // 실제 모델은 제목을 **[등장]**, ## 등장, 1. 등장처럼 쓰거나 줄 앞에 '- '를 붙이기도 함 → 모두 받아들임
+    const line = raw.trim().replace(/^\*\*(.+)\*\*$/, '$1').trim(); if (!line) continue;
+    const bare = line.replace(/^[#>\d.\s]+/, '').replace(/[*\[\]【】:：]/g, '').trim();
+    const head = ['등장', '인물', '관계', '줄거리'].find(h => bare === h || bare === h + ' 인물' || bare === h + '표');
+    if (head && line.length < 20) { sec = head; person = null; continue; }
+    if (/^[-|:\s]+$/.test(line)) continue; // 표 구분 줄
     if (sec === '등장') {
-      const f = line.split('|').map(clean); if (f.length < 3 || f[0] === '회차') continue;
+      const f = line.replace(/^[-•*]\s*/, '').replace(/^\|/, '').replace(/\|$/, '').split('|').map(clean); if (f.length < 3 || f[0] === '회차') continue;
       const role = Object.keys(ROLES).find(r => f[2].includes(r)) || '배경';
       out.seen.push({ ep: epOf(f[0]), name: f[1], role, lines: Object.keys(LINES).find(l => (f[3] || '').includes(l)) || '없음', pov: /시점/.test(f[4] || '') });
     } else if (sec === '인물') {
-      if (/^@/.test(line)) {
-        const f = line.replace(/^@\s*/, '').split('|').map(clean);
+      if (/^[-•*]?\s*@/.test(line)) {
+        const f = line.replace(/^[-•*]?\s*@\s*/, '').split('|').map(clean);
         const field = key => (f.find(x => x.startsWith(key)) || '').replace(key, '').replace(/^[:：]\s*/, '').trim();
         const name = f[0];
         person = { name, call: field('부르는 이름') || name, aliases: field('다른 이름').split(/[,，、/]/).map(clean).filter(Boolean), gender: field('성별'), notes: [] };
@@ -82,9 +85,9 @@ export function parseExtract(text, docs = []) {
     } else if (sec === '관계') {
       out.rels.push(line.replace(/^[-•*]\s*/, ''));
     } else if (sec === '줄거리') {
-      const m = line.match(/^(.{1,30}?)\s*[:：]\s*(.+)$/), ep = m && matchEp(m[1]);
+      const ln = line.replace(/^[-•*]\s*/, ''), m = ln.match(/^(.{1,30}?)\s*[:：]\s*(.+)$/), ep = m && matchEp(m[1]);
       if (ep) out.plot.push({ ep, text: m[2] });
-      else if (out.plot.length) out.plot.at(-1).text += ' ' + line; else out.plot.push({ ep: docs[0]?.title || '', text: line });
+      else if (out.plot.length) out.plot.at(-1).text += ' ' + ln; else out.plot.push({ ep: docs[0]?.title || '', text: ln });
     }
   }
   return out;
@@ -124,14 +127,28 @@ export function collectPeople(parts, epTitles) {
       else if (s.pov) prev.pov = true;
     }
   });
+  // 같은 사람이 다른 이름으로 따로 잡힌 경우 합침: '세린'(성 뺀 이름)·'세린이'(뒤에 '이')가 '유세린' 하나에만 들어맞을 때
+  const hangul = n => /^[가-힣]+$/.test(n);
+  const given = n => (hangul(n) && n.length === 3 ? [n.slice(1)] : hangul(n) && n.length === 4 ? [n.slice(2), n.slice(1)] : []);
+  const stem = n => (hangul(n) && n.length >= 3 && /[이야아]$/.test(n) ? n.slice(0, -1) : null);
+  for (let again = true; again;) {
+    again = false;
+    outer: for (const p of list) for (const n of p.names) {
+      const keys = [n, stem(n)].filter(Boolean);
+      const hits = list.filter(q => q !== p && [...q.names].some(m => keys.some(k => given(m).includes(k) || m === k || stem(m) === k)));
+      if (hits.length === 1) { mergeInto(hits[0], p); again = true; break outer; }
+    }
+  }
   // 관계 줄: 양쪽 이름이 들어 있는 인물에게 붙임
   const allRels = parts.flatMap(({ parsed }) => parsed.rels);
   const N = epTitles.length || 1, recentFrom = Math.floor(N * 2 / 3);
   const idx = new Map(epTitles.map((t, i) => [t, i]));
   for (const p of list) {
     const count = (arr) => { const m = new Map(); arr.forEach(x => m.set(x, (m.get(x) || 0) + 1)); return [...m].sort((a, b) => b[1] - a[1])[0]?.[0]; };
-    p.call = count(p.calls) || [...p.names][0];
-    p.name = [...p.names].sort((a, b) => b.length - a.length)[0] || p.call;
+    p.name = [...p.names].sort((a, b) => b.length - a.length)[0] || '';
+    // 부르는 이름: 메모에 적힌 것 중 가장 많이 나온 것. 없으면 세 글자 한글 이름은 성을 뺀 두 글자 (강도현 → 도현)
+    p.call = count(p.calls) || [...p.names].filter(n => n.length >= 2).sort((a, b) => a.length - b.length).find(n => !given(p.name).length || n.length < p.name.length) || given(p.name)[0] || p.name;
+    if (p.call === p.name && given(p.name).length) p.call = given(p.name)[0];
     const g = count(p.genders.map(x => (/여/.test(x) ? '여' : /남/.test(x) ? '남' : '?')));
     p.gender = g === '여' ? 'she' : g === '남' ? 'he' : 'they';
     let score = 0, direct = 0, pov = 0, talk = 0, maxRole = 0, mention = 0;
