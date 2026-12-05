@@ -4,7 +4,7 @@ import { drive, redirectUri } from './drive.js';
 import { initChat, chatPrefs, MODELS } from './chat.js';
 import { readScrivener } from './scriv.js';
 import { images, IMG_RE } from './images.js';
-import { EditorView, EditorState, StateField, StateEffect, Decoration, WidgetType, keymap, drawSelection, history, historyKeymap, defaultKeymap, search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches } from './vendor-cm.js';
+import { EditorView, EditorState, StateField, StateEffect, Transaction, Decoration, WidgetType, keymap, drawSelection, history, historyKeymap, defaultKeymap, search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches } from './vendor-cm.js';
 
 // 이 앱의 구글 OAuth 클라이언트 ID (공개돼도 되는 값). 기기마다 붙여넣지 않아도 되게 기본값으로 넣어둠.
 const DEFAULT_CLIENT_ID = '798038494695-7kgng1r128t78jqqk5017iji1tikh0af.apps.googleusercontent.com';
@@ -821,16 +821,26 @@ const trtCaret = EditorState.transactionFilter.of(tr => {
 // 칸 경계에서 지우기: 이름 줄 바로 아래 줄 처음의 Backspace, 바로 위 줄 끝의 Delete는 우리가 직접 처리.
 // (막기만 하면 아이패드 Safari가 지울 수 없는 이름 줄을 건너뛰어 그 위 칸의 글자를 지워 버림)
 const isMarkLine = (doc, n) => n >= 1 && n <= doc.lines && findMarks(doc).some(m => m.line.number === n);
+// 줄 맨 앞의 Backspace(윗줄과 합치기)는 모두 직접 처리: 아이패드 Safari가 한 번 더 지워 윗줄 끝 글자가 사라지는 걸 막음
 function backAtMark(view, e) {
+  if (view.composing) return false; // 한글 조합 중엔 건드리지 않음
   const r = view.state.selection.main; if (!r.empty) return false;
   const doc = view.state.doc, line = doc.lineAt(r.head);
-  if (r.head !== line.from || !isMarkLine(doc, line.number - 1)) return false;
+  if (r.head !== line.from || line.number === 1) return false;
+  if (!isMarkLine(doc, line.number - 1)) {
+    const prev = doc.line(line.number - 1);
+    if (IMG_RE.test(prev.text)) return false; // 윗줄이 그림이면 그림 줄을 통째로 지우는 원래 동작
+    e.preventDefault();
+    view.dispatch({ changes: { from: prev.to, to: line.from }, selection: { anchor: prev.to }, scrollIntoView: true, userEvent: 'delete.backward' });
+    return true;
+  }
   e.preventDefault();
   // 빈 줄이고 같은 칸에 아래 줄이 있으면 그 빈 줄만 없앰. 아니면 아무것도 지우지 않음
   if (!line.text && line.number < doc.lines && !isMarkLine(doc, line.number + 1)) view.dispatch({ changes: { from: line.from, to: line.to + 1 }, userEvent: 'delete.backward' });
   return true;
 }
 function delAtMark(view, e) {
+  if (view.composing) return false;
   const r = view.state.selection.main; if (!r.empty) return false;
   const doc = view.state.doc, line = doc.lineAt(r.head);
   if (r.head !== line.to || !isMarkLine(doc, line.number + 1)) return false;
@@ -840,6 +850,8 @@ function delAtMark(view, e) {
 }
 const trtKeys = EditorView.domEventHandlers({
   keydown(e, view) {
+    // ⌘Z: 방금 지운 탭이 있고 그 뒤로 고친 게 없으면 탭째로 되돌림
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.code === 'KeyZ' && lastTabDelete && view.state.doc.toString() === lastTabDelete.docAfter) { e.preventDefault(); restoreTabDelete(); return true; }
     if (e.metaKey || e.ctrlKey || e.altKey) return false;
     if (e.key === 'Backspace') return backAtMark(view, e);
     if (e.key === 'Delete') return delAtMark(view, e);
@@ -945,7 +957,7 @@ function openLightbox(view, id) {
 function noteMiniEditor(label) {
   const on = { input: [], blur: [] }; let setting = false;
   const view = new EditorView({ parent: el('div'), state: EditorState.create({ doc: '', extensions: [
-    EditorView.lineWrapping, history(), keymap.of([...historyKeymap, ...defaultKeymap]), imageExt,
+    EditorView.lineWrapping, trtKeys, history(), keymap.of([...historyKeymap, ...defaultKeymap]), imageExt,
     EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'false' }),
     EditorView.editorAttributes.of({ class: 'note-mini' }), // 편집기가 class를 다시 쓰므로 이렇게 붙여야 유지됨
     EditorView.updateListener.of(u => { if (u.docChanged && !setting) on.input.forEach(f => f()); if (u.focusChanged && !u.view.hasFocus) on.blur.forEach(f => f()); }),
@@ -1002,7 +1014,7 @@ function makeCmSeg(node, { treatment = false } = {}) {
   seg.get = () => { const t = docText(); return treatment ? joinNote(splitNote(t)) : t; };
   seg.set = v => { seg.settingValue = true; seg.view.setState(make(inDoc(v))); seg.settingValue = false; seg.saved = v; };
   // 바뀐 부분만 바꿔 끼움: 커서·되돌리기 기록이 유지됨 (다른 기기에서 받은 내용을 넣을 때)
-  seg.replace = v => {
+  seg.replace = (v, { history: keep = true } = {}) => {
     v = inDoc(v);
     const cur = docText(); if (cur === v) return;
     let a = 0; const max = Math.min(cur.length, v.length);
@@ -1010,7 +1022,7 @@ function makeCmSeg(node, { treatment = false } = {}) {
     let b = 0; while (b < max - a && cur.charCodeAt(cur.length - 1 - b) === v.charCodeAt(v.length - 1 - b)) b++;
     seg.settingValue = true;
     const ins = v.slice(a, v.length - b);
-    seg.view.dispatch({ changes: { from: a, to: cur.length - b, insert: ins } });
+    seg.view.dispatch({ changes: { from: a, to: cur.length - b, insert: ins }, annotations: keep ? [] : Transaction.addToHistory.of(false) });
     seg.settingValue = false;
     if (ins && !seg.quiet) flashRemote(seg, a, a + ins.length); // 들어온 글자만 칠함
   };
@@ -1244,7 +1256,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.4.4';
+const APP_VERSION = '1.4.5';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1448,6 +1460,25 @@ function openPanelMenu(btn) {
     return b;
   })]);
 }
+// ⌘Z로 방금 지운 탭 되돌리기: 칸 목록·탭 배치·옮겨진 내용을 지우기 전으로 (그 뒤 고친 메모는 건드리지 않음)
+var lastTabDelete = null;
+async function restoreTabDelete() {
+  const u = lastTabDelete; lastTabDelete = null; if (!u) return;
+  for (const x of u.notes) if ((await store.getText(x.id)) === x.after) await store.setText(x.id, x.before);
+  localStorage.setItem('writer.noteSections', u.list);
+  ensureNotePanels();
+  if (u.layout) localStorage.setItem('writer.panels', u.layout);
+  applyLayout(); updateDocks({ user: true });
+  localStorage.setItem('writer.settingsPending', '1'); sync.soon(800);
+  const seg = ui.segs[0];
+  if (seg?.noteFor && seg.view) {
+    const m = store.noteOf(seg.noteFor), t = m ? await store.getText(m.id) : seg.get();
+    const top = seg.view.scrollDOM.scrollTop;
+    seg.quiet = true; seg.replace(t, { history: false }); seg.quiet = false; seg.saved = t; seg.pending = false;
+    seg.view.scrollDOM.scrollTop = top; stickyNoteHead(seg);
+  }
+  synopsis.load();
+}
 // 직접 만든 메모 칸 지우기: 탭과 모든 폴더 메모의 그 칸(글·그림 줄)을 함께 지움. 되돌릴 수 없어서 한 번 묻고 지움
 async function deleteNoteSection(name) {
   const secs = noteSections(), i = secs.findIndex(x => x.id === 'c:' + name), above = secs[i - 1];
@@ -1459,6 +1490,7 @@ async function deleteNoteSection(name) {
   if (!yes) return;
   await flushAll();
   const id = 'c:' + name;
+  const undo = { name, list: localStorage.getItem('writer.noteSections') || '[]', layout: localStorage.getItem('writer.panels'), notes: [] };
   // 먼저 폴더 메모에서 그 칸을 뺌 (칸 이름을 아는 동안 나눠야 하므로 목록에서 빼기 전에)
   for (const n of store.all().filter(x => x.note && !x.deleted && x.parentId != null)) {
     const t = await store.getText(n.id), parts = splitNote(t);
@@ -1467,7 +1499,7 @@ async function deleteNoteSection(name) {
     if (moved.trim()) { const up = (parts[above.id] || '').replace(/\n\s*$/, ''); parts[above.id] = up.trim() ? `${up}\n${moved}` : moved; }
     parts[id] = '';
     const next = joinNote(parts);
-    if (next !== t) await store.setText(n.id, next);
+    if (next !== t) { await store.setText(n.id, next); undo.notes.push({ id: n.id, before: t, after: next }); }
   }
   let list = []; try { list = JSON.parse(localStorage.getItem('writer.noteSections') || '[]'); } catch {}
   localStorage.setItem('writer.noteSections', JSON.stringify(list.filter(x => x !== name)));
@@ -1481,9 +1513,11 @@ async function deleteNoteSection(name) {
   if (seg?.noteFor && seg.view) {
     const m = store.noteOf(seg.noteFor), t = m ? await store.getText(m.id) : seg.get();
     const top = seg.view.scrollDOM.scrollTop;
-    seg.quiet = true; seg.replace(t); seg.quiet = false; seg.saved = t; seg.pending = false;
+    seg.quiet = true; seg.replace(t, { history: false }); seg.quiet = false; seg.saved = t; seg.pending = false;
     seg.view.scrollDOM.scrollTop = top; stickyNoteHead(seg);
   }
+  undo.docAfter = seg?.view ? seg.view.state.doc.toString() : null;
+  lastTabDelete = undo;
   synopsis.load();
 }
 const panelLine = el('div', { class: 'drop-line', id: 'panel-line', hidden: '' }); document.body.append(panelLine);
@@ -1576,7 +1610,7 @@ function notePanel({ ta, label, empty, part, name }) {
     if (pending) await save();
     folderId = folderFor(store.get(ui.selected));
     const f = folderId ? store.get(folderId) : null;
-    label.textContent = f ? ` - ${f.title}` : '';
+    label.textContent = ''; // 머리줄엔 탭 이름만
     ta.hidden = !f; empty.hidden = !!f;
     if (!f) { ta.value = ''; return; }
     const m = store.noteOf(f.id);
@@ -2557,7 +2591,10 @@ addEventListener('keydown', e => {
       case 'Digit0': e.preventDefault(); setFontSize(18); return;                            // ⌘0 기본 크기
       case 'KeyF': if (!typing) { const seg = ui.segs[0]; if (seg?.view) { e.preventDefault(); seg.view.focus(); openSearchPanel(seg.view); } } return; // ⌘F 찾기
       case 'Backspace': if (inTree && ui.selected) { e.preventDefault(); trashSelected(); } return; // ⌘⌫ 휴지통으로
-      case 'KeyZ': if (inTree && !e.shiftKey && trashUndo.length) { e.preventDefault(); undoTrash(); } return; // ⌘Z 방금 지운 것 되돌리기
+      case 'KeyZ':
+        // 편집기 밖에서 ⌘Z: 방금 지운 탭이 있으면 그것부터 되돌림
+        if (!e.shiftKey && lastTabDelete && !document.activeElement?.closest?.('.cm-editor')) { e.preventDefault(); restoreTabDelete(); return; }
+        if (inTree && !e.shiftKey && trashUndo.length) { e.preventDefault(); undoTrash(); } return; // ⌘Z 방금 지운 것 되돌리기
       case 'ArrowUp': if (inTree) { e.preventDefault(); moveSelection(-1e9); } return;
       case 'ArrowDown': if (inTree) { e.preventDefault(); moveSelection(1e9); } return;
     }
