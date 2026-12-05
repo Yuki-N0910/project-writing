@@ -845,3 +845,5 @@ body.typewriter #editor.single .cm-content { padding-bottom: 55vh !important; }
 .gp-chart-wrap:active { background: var(--sel); }
 .gp-more { display: inline-flex; align-items: center; gap: 1px; }
 .gp-chev { display: inline-grid; } .gp-chev svg { width: 13px; height: 13px; }
+.st-work-row { cursor: pointer; }
+@media (hover: hover) { .st-work-row:hover { background: color-mix(in srgb, var(--sel) 55%, transparent); } }

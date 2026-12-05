@@ -1278,7 +1278,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.6.1';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -2928,9 +2928,12 @@ async function openStats(w) {
   let range = Number(localStorage.getItem('writer.statsRange')) || 30;
   const root = el('div', { class: 'stats-root' });
   const draw = () => {
-    const work = store.get(w); if (!work) return;
-    const g = goalsOf(w), log = readObj('writer.writeLog')[w] || {};
-    const val = d => d === localDay() ? todayWritten(w) : Math.max(0, daySum(log[d]));
+    // w가 null이면 전체 작품을 합쳐서 (목표는 작품마다라 합친 보기엔 없음)
+    const work = w ? store.get(w) : null; if (w && !work) return;
+    const ids = w ? [w] : worksList().map(x => x.id);
+    const g = w ? goalsOf(w) : {}, logAll = readObj('writer.writeLog');
+    const valW = (id, d) => d === localDay() ? todayWritten(id) : Math.max(0, daySum(logAll[id]?.[d]));
+    const val = d => ids.reduce((a, id) => a + valW(id, d), 0);
     const days = [...Array(range)].map((_, k) => dayOf(range - 1 - k)), vals = days.map(val);
     const max = Math.max(g.daily || 0, ...vals, 1), sum = vals.reduce((a, b) => a + b, 0);
     const md = d => `${Number(d.slice(5, 7))}.${Number(d.slice(8))}`;
@@ -2942,7 +2945,11 @@ async function openStats(w) {
     const now = new Date(), mon = new Date(now); mon.setDate(now.getDate() - ((now.getDay() + 6) % 7));
     const sumFrom = from => { let t = 0; for (let k = 0; k < 150; k++) { const d = dayOf(k); if (d < from) break; t += val(d); } return t; };
     const written = vals.filter(v => v > 0), top = vals.reduce((b, v, i) => (v > (vals[b] ?? -1) ? i : b), 0);
-    const docs = store.descendantsDocs(w), total = store.folderChars(w);
+    const docs = ids.flatMap(id => store.descendantsDocs(id)), total = ids.reduce((a, id) => a + store.folderChars(id), 0);
+    const monthFrom = localDay().slice(0, 8) + '01';
+    const sumFromW = (id, from) => { let t = 0; for (let k = 0; k < 150; k++) { const d = dayOf(k); if (d < from) break; t += valW(id, d); } return t; };
+    // 작품별: 이번 달 많이 쓴 순
+    const byWork = w ? [] : ids.map(id => ({ id, title: store.get(id).title, month: sumFromW(id, monthFrom), period: days.reduce((a, d) => a + valW(id, d), 0), chars: store.folderChars(id) })).sort((a, b) => b.month - a.month || b.period - a.period);
     const row = (label, value, sub) => el('div', { class: 'row-set st-row' }, el('span', { class: 'lbl' }, label, sub ? el('span', { class: 'st-sub', text: sub }) : null), el('span', { class: 'st-val', text: value }));
     const group = (title, ...rows) => el('div', { class: 'set-group' }, el('h4', { text: title }), el('div', { class: 'set-card' }, ...rows.filter(Boolean)));
     // 그래프
@@ -2951,11 +2958,11 @@ async function openStats(w) {
       ...vals.map((v, k) => el('div', { class: 'st-bar' + (k === range - 1 ? ' today' : '') + (v ? '' : ' zero') + (g.daily && v >= g.daily ? ' hit' : ''), title: `${md(days[k])} (${wd(days[k])}) · ${fmt(v)}자` },
         el('i', { style: `height:${(v / max) * 100}%` }))));
     const axis = el('div', { class: 'st-axis' }, el('span', { text: md(days[0]) }), el('span', { text: md(days[Math.floor(range / 2)]) }), el('span', { text: '오늘' }));
-    const scope = el('button', { type: 'button', class: 'sp-scope st-work', 'aria-label': '작품 고르기' }, el('span', { text: work.title }), svgEl(SVG.chev, 'sp-chev'));
-    scope.onclick = e => { e.preventDefault(); openMenu(scope, worksList().map(x => ({ label: x.title, run: () => { w = x.id; draw(); } }))); };
+    const scope = el('button', { type: 'button', class: 'sp-scope st-work', 'aria-label': '작품 고르기' }, el('span', { text: work ? work.title : '전체 작품' }), svgEl(SVG.chev, 'sp-chev'));
+    scope.onclick = e => { e.preventDefault(); openMenu(scope, [{ label: '전체 작품', run: () => { w = null; draw(); } }, '-', ...worksList().map(x => ({ label: x.title, run: () => { w = x.id; draw(); } }))]); };
     const ranges = segButtons([['14', '14일'], ['30', '30일'], ['90', '90일']], String(range), v => { range = Number(v); localStorage.setItem('writer.statsRange', v); draw(); });
     const daily = days.map((d, k) => [d, vals[k]]).filter(([, v]) => v > 0).reverse();
-    root.replaceChildren(
+    root.replaceChildren(...[ // 없는 묶음(null)은 빼고
       el('div', { class: 'st-head' }, el('h3', { text: 'Statistics' }), scope),
       el('div', { class: 'st-top' }, el('div', { class: 'st-big' }, el('span', { class: 'st-big-n', text: fmt(sum) }), el('span', { class: 'st-big-u', text: `자 · 최근 ${range}일` })), ranges),
       el('div', { class: 'st-chart-box' }, g.daily ? el('div', { class: 'st-legend' }, el('i'), `하루 목표 ${fmt(g.daily)}자`) : null, chart, axis),
@@ -2966,18 +2973,26 @@ async function openStats(w) {
         row('쓴 날 하루 평균', written.length ? `${fmt(Math.round(written.reduce((a, b) => a + b, 0) / written.length))}자` : '—', `최근 ${range}일 중 ${fmt(written.length)}일`),
         row('가장 많이 쓴 날', vals[top] ? `${fmt(vals[top])}자` : '—', vals[top] ? `${md(days[top])} (${wd(days[top])})` : null),
         g.daily ? row('목표 달성', `${fmt(vals.filter(v => v >= g.daily).length)}일`, `최근 ${range}일`) : null,
-        row(g.daily ? '연속 달성' : '연속으로 쓴 날', `${fmt(cur)}일`, best ? `가장 길게 ${fmt(best)}일` : null)),
-      group('작품',
+        row(g.daily ? '연속 달성' : '연속으로 쓴 날', `${fmt(cur)}일`, best ? `가장 길게 ${fmt(best)}일` : null),
+        !w && byWork[0]?.month ? row('이번 달 가장 많이 쓴 작품', byWork[0].title, `${fmt(byWork[0].month)}자`) : null),
+      !w && byWork.length ? group('작품별 · 이번 달 많이 쓴 순', ...byWork.map((x, k) => {
+        const r = row(x.title, `${fmt(x.month)}자`, `최근 ${range}일 ${fmt(x.period)}자 · 전체 ${fmt(x.chars)}자`);
+        r.classList.add('st-work-row'); r.onclick = () => { w = x.id; draw(); root.scrollTop = 0; }; r.setAttribute('role', 'button'); r.tabIndex = 0;
+        r.append(el('span', { class: 'st-meter', 'aria-hidden': 'true' }, el('i', { style: `width:${byWork[0].month ? (x.month / byWork[0].month) * 100 : 0}%` })));
+        return r;
+      })) : null,
+      group(w ? '작품' : '전체',
         row('전체 분량', `${fmt(total)}자`),
+        !w ? row('작품', `${fmt(ids.length)}개`) : null,
         row('문서', `${fmt(docs.length)}개`, docs.length ? `평균 ${fmt(Math.round(total / docs.length))}자` : null),
         g.doc ? row('회차 목표를 넘은 문서', `${fmt(docs.filter(d => (d.chars || 0) >= g.doc).length)}개`, `목표 ${fmt(g.doc)}자`) : null),
       daily.length ? group('날짜별', ...daily.map(([d, v]) => row(`${md(d)} (${wd(d)})${d === localDay() ? ' · 오늘' : ''}`, `${fmt(v)}자`, g.daily && v >= g.daily ? '목표 달성' : null))) : null,
-      docs.length ? group('문서별 분량', ...docs.map(d => {
+      w && docs.length ? group('문서별 분량', ...docs.map(d => {
         const r = row(d.title, `${fmt(d.chars || 0)}자`);
         if (g.doc) r.append(el('span', { class: 'st-meter', 'aria-hidden': 'true' }, el('i', { style: `width:${Math.min(100, ((d.chars || 0) / g.doc) * 100)}%` })));
         return r;
       })) : null,
-    );
+    ].filter(Boolean));
   };
   draw();
   await modal(() => { $('#modal').classList.add('stats'); return [root]; });
