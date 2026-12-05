@@ -970,3 +970,14 @@ body.typewriter #editor.single .cm-content { padding-bottom: 55vh !important; }
 .talk-range-btn.open { border-color: var(--muted); }
 .talk-range-btn.open::after { transform: translateY(0) rotate(-135deg); }
 .talk-pick[hidden] { display: none; }
+/* 1.9.0: 탭 메뉴(⋯)는 Synopsis에만 (나머지 탭 머리줄은 깔끔하게) */
+.panel:not([data-panel="synopsis"]) .panel-more { display: none; }
+/* Talk: AI 탭처럼 대화방 안에선 'Talk' 대신 ‹ 대화방 제목 */
+#talk.in-room:not(.folded) #talk-fold { display: none; }
+#talk.in-room .chat-back { margin-left: 2px; }
+#talk.in-room .talk-title-btn { font-weight: 500; }
+.talk-banner { align-self: stretch; display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; padding: 8px 10px; border-radius: 10px; font-size: 12.5px; color: var(--muted); background: color-mix(in srgb, var(--text) 5%, transparent); }
+.talk-banner > span:not(.talk-scan-dot) { flex: 1; min-width: 0; }
+.talk-banner .inline-ok { min-height: 32px; padding: 0 12px; font-size: 13px; color: var(--text); flex: none; }
+.talk-log > .talk-banner:first-child { margin-top: 0; }
+.talk-log > .talk-banner:first-child + * { margin-top: auto; }

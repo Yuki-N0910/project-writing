@@ -1279,7 +1279,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.8.2';
+const APP_VERSION = '1.9.0';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1402,7 +1402,8 @@ function applyLayout() {
       if (want.join() !== now.join()) want.forEach(id => dock.append(panelEl(id))); // 같으면 건드리지 않음 (쓰는 중인 칸 포커스 유지)
     }
     document.querySelectorAll('.panel').forEach(p => { if (!seen.has(p.dataset.panel) && p.parentElement.id !== 'panel-store') $('#panel-store').append(p); });
-    if (!seen.size) $('#dock-right').append(panelEl('synopsis')); // 모두 숨겨진 채로 저장됐으면 하나는 보이게
+    // 1.9.0: 탭 메뉴(⋯)가 Synopsis에만 있음 → Synopsis가 숨겨져 있으면 오른쪽 사이드바 맨 위로 되돌림
+    if (panelEl('synopsis').parentElement.id === 'panel-store') { const d = $('#dock-right'); d.insertBefore(panelEl('synopsis'), d.querySelector(':scope > .panel')); }
     if (Array.isArray(saved.folded)) for (const id of panelIds()) {
       const want = saved.folded.includes(id), p = panelEl(id); if (!p) continue;
       if (p.classList.contains('folded') === want) continue;
@@ -1461,12 +1462,13 @@ function openPanelMenu(btn) {
   const names = panelNames().filter(([id]) => panelEl(id));
   const visible = id => panelEl(id).parentElement.id !== 'panel-store';
   const shown = names.filter(([id]) => visible(id)).length;
-  const del = here.dataset.panel.startsWith('note:') ? [{ label: 'Delete this tab', danger: true, run: () => deleteNoteSection(here.dataset.panel.slice(5)) }, '-'] : [];
-  openMenu(btn, [...del, ...names.map(([id, name]) => {
+  // 1.9.0: ⋯는 Synopsis에만. 직접 만든 탭 삭제도 여기 아래에
+  const del = noteSections().filter(x => x.custom).map(x => ({ label: `‘${x.label}’ 탭 삭제`, danger: true, run: () => deleteNoteSection(x.label) }));
+  openMenu(btn, [...names.map(([id, name]) => {
     const on = visible(id);
     const b = el('button', { type: 'button', class: 'check-item' + (on ? ' on' : '') }, el('span', { text: name }));
     b.append(svgEl(ICON_CHECK, 'check-ico'));
-    if (on && shown === 1) { b.disabled = true; return b; }
+    if (on && (shown === 1 || id === 'synopsis')) { b.disabled = true; return b; } // Synopsis는 숨기지 않음 (탭 메뉴가 여기에만 있어서)
     b.onclick = () => {
       closeMenu();
       const p = panelEl(id);
@@ -1493,7 +1495,7 @@ function openPanelMenu(btn) {
       updateDocks({ user: true }); synopsis.load();
     };
     return b;
-  })]);
+  }), ...(del.length ? ['-', ...del] : [])]);
 }
 // ⌘Z로 방금 지운 탭 되돌리기: 칸 목록·탭 배치·옮겨진 내용을 지우기 전으로 (그 뒤 고친 메모는 건드리지 않음)
 var lastTabDelete = null;
