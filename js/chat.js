@@ -183,7 +183,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
   const send = document.getElementById('chat-send');
   let busy = null;
 
-  // 답에 걸린 시간: 말풍선 오른쪽 아래 작은 회색 글씨 (12초, 1분 5초)
+  // 답이 시작되기까지 걸린 시간: 말풍선 오른쪽 아래 작은 회색 글씨 (12초, 1분 5초)
   const fmtTime = ms => { const s = Math.max(1, Math.round(ms / 1000)); return s < 60 ? `${s}초` : `${Math.floor(s / 60)}분${s % 60 ? ' ' + (s % 60) + '초' : ''}`; };
   const bubble = (role, text, meta) => {
     const b = document.createElement('div');
@@ -390,7 +390,8 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
       '작가의 원고 전체에 접근할 수 있습니다. 다른 화나 설정이 필요하면 "보이지 않는다"고 하지 말고 도구(list_documents, read_document, search)로 직접 찾아 읽으세요.\n' +
       '도구를 쓰기 전에는 먼저 무엇을 확인할지 한 문장으로 말하세요 (예: "3화와 설정집을 확인하고 답할게요."). 도구는 꼭 필요한 만큼만, 많아도 네 번 안에서 쓰고, 마지막에는 반드시 글로 답하세요.' +
       (ctx || '');
-    const state = { text: '', onText: () => { if (!streaming) { streaming = true; showStatus(); } } };
+    let firstMs = 0; // 답이 시작되기까지 걸린 시간 (첫 글자가 온 때)
+    const state = { text: '', onText: () => { if (!firstMs) firstMs = Date.now() - started; if (!streaming) { streaming = true; showStatus(); } } };
     const msgs = history.slice(-20).map(m => ({ role: m.role, content: m.content }));
     const MAX_ROUNDS = 6;
     // 서버가 붐비거나 잠깐 끊기면 한 번 더 시도
@@ -425,7 +426,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
       let text = state.text.trim();
       if (!text) text = '답을 만들지 못했어요. 질문을 조금 더 구체적으로 바꿔서 다시 보내 주세요.';
       if (note) text += '\n\n' + note;
-      history.push({ role: 'assistant', content: text, ms: Date.now() - started }); answered = true;
+      history.push({ role: 'assistant', content: text, ms: firstMs || Date.now() - started }); answered = true;
     } catch (e) {
       if (e.name === 'AbortError') { history.push({ role: 'assistant', content: (state.text.trim() ? state.text.trim() + ' ' : '') + '(중지함)' }); answered = true; }
       else { out.set((state.text ? state.text + '\n\n' : '') + '⚠︎ ' + e.message); history.pop(); input.value = q; }

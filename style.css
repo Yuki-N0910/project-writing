@@ -693,3 +693,10 @@ body.edge-left .side-float:not(.right), body.edge-right .side-float.right { disp
 .note-sticky.on { opacity: 1; visibility: visible; transition: opacity 120ms ease-out, visibility 0s; }
 .note-sticky::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 14px; background: linear-gradient(var(--bg), color-mix(in srgb, var(--bg) 0%, transparent)); }
 @media (prefers-reduced-motion: reduce) { .note-sticky, .note-sticky.on { transition: none; } }
+
+/* 1.3.0: 메모 구역 추가 */
+.fh-add { margin-left: auto; width: 32px; height: 32px; color: var(--muted); border-radius: 8px; flex: none; }
+.fh-add svg { width: 18px; height: 18px; }
+.modal-desc { margin: -4px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--muted); }
+.syn-body .note-ta { flex: 1; min-height: 0; width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--text);
+  font: inherit; font-size: 14px; line-height: 1.75; padding: 6px 16px 16px; }

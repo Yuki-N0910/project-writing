@@ -661,23 +661,74 @@ function flashRemote(seg, from, to) {
   chip.onclick = () => { chip.hidden = true; v.dispatch({ effects: [EditorView.scrollIntoView(from, { y: 'center' }), flashAdd.of([{ from, to: Math.min(to, v.state.doc.length) }])] }); clearTimeout(flashTimer); flashTimer = setTimeout(() => v.dispatch({ effects: flashClear.of(null) }), 1800); };
   clearTimeout(offTimer); offTimer = setTimeout(() => { chip.hidden = true; }, 8000);
 }
-// 폴더 메모 = 시놉시스 + ('-- 트리트먼트' 줄) + 트리트먼트. 트리트먼트가 비면 구분 줄도 없이 시놉시스만 저장
+// 폴더 메모 = 시놉시스 + ('-- 트리트먼트' 줄) + 트리트먼트 + ('-- 이름' 줄) + 직접 만든 구역 …
+// 구역 목록은 모든 폴더·기기에 공통 (드라이브 '앱 설정.json'). 빈 구역은 파일에 구분 줄도 남기지 않음
 const TRT_MARK = '-- 트리트먼트';
-function splitNote(raw) {
-  const m = /(^|\n)-- 트리트먼트[ \t]*(\n|$)/.exec(raw || '');
-  if (!m) return { syn: raw || '', trt: '' };
-  let syn = raw.slice(0, m.index + m[1].length);
-  syn = syn.endsWith('\n\n') ? syn.slice(0, -2) : syn.endsWith('\n') ? syn.slice(0, -1) : syn;
-  return { syn, trt: raw.slice(m.index + m[0].length) };
+function noteSections() {
+  let custom = [];
+  try { custom = JSON.parse(localStorage.getItem('writer.noteSections') || '[]'); } catch {}
+  return [{ id: 'syn', panel: 'synopsis', label: 'Synopsis', mark: null }, { id: 'trt', panel: 'treatment', label: 'Treatment', mark: TRT_MARK },
+    ...custom.filter(n => typeof n === 'string' && n.trim()).map(n => ({ id: 'c:' + n, panel: 'note:' + n, label: n, mark: '-- ' + n, custom: true }))];
 }
-const joinNote = (syn, trt) => trt ? `${syn}\n\n${TRT_MARK}\n${trt}` : syn;
-const withMark = raw => { const { syn, trt } = splitNote(raw); return `${syn}\n${TRT_MARK}\n${trt}`; }; // 폴더 화면엔 늘 구분 줄 (사이 빈 줄 없이, 간격은 화면에서만)
+function splitNote(raw) {
+  const secs = noteSections(), byMark = new Map(secs.filter(x => x.mark).map(x => [x.mark, x.id]));
+  const lines = {}; secs.forEach(x => { lines[x.id] = []; });
+  let cur = 'syn';
+  for (const line of (raw || '').split('\n')) {
+    const k = line.replace(/[ \t]+$/, '');
+    if (byMark.has(k)) { if (lines[cur].at(-1) === '') lines[cur].pop(); cur = byMark.get(k); continue; } // 구분 줄 앞 빈 줄 하나는 구분용
+    lines[cur].push(line);
+  }
+  const out = {}; secs.forEach(x => { out[x.id] = lines[x.id].join('\n'); });
+  return out;
+}
+function joinNote(parts) {
+  let t = parts.syn || '';
+  for (const x of noteSections()) if (x.mark && parts[x.id]) t += `\n\n${x.mark}\n${parts[x.id]}`;
+  return t;
+}
+const withMark = raw => { const p = splitNote(raw); let t = p.syn; for (const x of noteSections()) if (x.mark) t += `\n${x.mark}\n${p[x.id]}`; return t; }; // 폴더 화면엔 늘 모든 구분 줄 (사이 빈 줄 없이, 간격은 화면에서만)
 // 폴더 화면 편집기: 구분 줄은 '트리트먼트' 가로선으로 그리고, 지우거나 그 줄에 글을 쓸 수 없게 막음
-const divEl = label => { const d = document.createElement('span'); d.className = 'cm-trt-div'; d.append(Object.assign(document.createElement('span'), { textContent: label })); return d; };
+const divEl = (label, id) => { const d = document.createElement('span'); d.className = 'cm-trt-div'; if (id) d.dataset.mark = id; d.append(Object.assign(document.createElement('span'), { textContent: label })); return d; };
 class TrtDivider extends WidgetType {
-  toDOM() { return divEl('Treatment'); }
-  eq() { return true; }
+  constructor(label, id) { super(); this.label = label; this.id = id; }
+  toDOM() { return divEl(this.label, this.id); }
+  eq(o) { return o.label === this.label; }
   ignoreEvent() { return false; }
+}
+// 메모 구역 추가: 이름을 받아 구역 목록 끝에 넣고(모든 폴더·기기 공통), 지금 폴더 화면 맨 아래 새 구역으로 커서를 옮김
+async function addNoteSection() {
+  const taken = new Set(['synopsis', 'treatment', '시놉시스', '트리트먼트', 'ai', ...noteSections().map(x => x.label.toLowerCase())]);
+  const inp = el('input', { type: 'text', placeholder: '예: 인물, 세계관, 메모', autocomplete: 'off', spellcheck: 'false', maxlength: '20', 'aria-label': '구역 이름' });
+  const msg = el('p', { class: 'set-sheet-msg', hidden: '' });
+  const name = await modal(done => {
+    const ok = () => {
+      const v = inp.value.replace(/\s+/g, ' ').trim();
+      if (!v) { inp.focus(); return; }
+      if (taken.has(v.toLowerCase())) { msg.hidden = false; msg.className = 'set-sheet-msg bad'; msg.textContent = '이미 있는 이름이에요.'; return; }
+      done(v);
+    };
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+    setTimeout(() => inp.focus(), 50);
+    return [el('h3', { text: '메모 구역 추가' }),
+      el('p', { class: 'modal-desc', text: '모든 폴더 메모 맨 아래에 이 이름의 구역이 생겨요. 오른쪽 탭의 ⋯에서 탭으로도 열 수 있어요.' }),
+      inp, msg, el('div', { class: 'set-card' }, actRow('추가', ICON_CHEV, ok))];
+  });
+  if (!name) return;
+  let list = []; try { list = JSON.parse(localStorage.getItem('writer.noteSections') || '[]'); } catch {}
+  list.push(name);
+  localStorage.setItem('writer.noteSections', JSON.stringify(list));
+  localStorage.setItem('writer.settingsPending', '1'); sync.soon(800);
+  noteSectionsChanged();
+  // 새 구역으로 커서
+  const seg = ui.segs[0];
+  if (seg?.noteFor && seg.view) { seg.view.focus(); seg.view.dispatch({ selection: { anchor: seg.view.state.doc.length }, scrollIntoView: true }); }
+}
+// 구역 목록이 바뀌면(여기서 추가, 다른 기기에서 들어옴): 탭을 만들고, 열린 폴더 화면에 구분선을 더함 (쓰던 글은 그대로)
+function noteSectionsChanged() {
+  ensureNotePanels();
+  const seg = ui.segs[0];
+  if (seg?.noteFor && seg.view && seg.loaded) { seg.quiet = true; seg.replace(seg.get()); seg.quiet = false; stickyNoteHead(seg); }
 }
 // 폴더 화면을 내려 읽을 때 지금 구역 이름(Synopsis/Treatment)을 위에 붙여 둠.
 // 편집기는 화면 밖 줄을 지우므로 글 속 구분선을 붙이지 않고, 따로 띄운 머리줄의 이름을 스크롤 위치로 바꿈.
@@ -694,13 +745,16 @@ function stickyNoteHead(seg) {
     // 글 속 이름의 실제 위치 (화면 밖이라 지워졌으면 계산값)
     const synEl = v.dom.querySelector('.cm-syn-head .cm-trt-div');
     const synLabel = synEl ? synEl.getBoundingClientRect().top : -Infinity;
-    const trtEl = v.dom.querySelector('.cm-trt-line .cm-trt-div');
-    const l = findMark(v.state.doc);
-    const trtLabel = trtEl ? trtEl.getBoundingClientRect().top : l ? v.documentTop + v.lineBlockAt(l.from).top + 26 : Infinity;
     if (synLabel >= top + PAD - 0.5) { bar.classList.remove('on'); bar.style.transform = ''; return; } // 글 속 Synopsis가 제자리에 보이면 띄우지 않음
-    const inTrt = trtLabel <= top + PAD;
-    bar.firstChild.firstChild.textContent = inTrt ? 'Treatment' : 'Synopsis';
-    const push = inTrt ? 0 : Math.min(0, trtLabel - (top + H));
+    // 구분선마다 이름 위치: 지금 위에 걸린 마지막 구역 이름을 붙이고, 다음 구역 이름이 올라오면 밀어냄
+    let label = 'Synopsis', next = Infinity;
+    for (const m of findMarks(v.state.doc)) {
+      const elx = v.dom.querySelector(`.cm-trt-line .cm-trt-div[data-mark="${CSS.escape(m.sec.id)}"]`);
+      const y = elx ? elx.getBoundingClientRect().top : v.documentTop + v.lineBlockAt(m.line.from).top + 26;
+      if (y <= top + PAD) label = m.sec.label; else { next = y; break; }
+    }
+    bar.firstChild.firstChild.textContent = label;
+    const push = Math.min(0, next - (top + H));
     bar.style.transform = push ? `translateY(${push}px)` : '';
     bar.classList.add('on');
   });
@@ -711,31 +765,39 @@ class SynHead extends WidgetType {
   eq() { return true; }
 }
 
-const findMark = doc => { for (let i = 1; i <= doc.lines; i++) { const l = doc.line(i); if (l.text.replace(/[ \t]+$/, '') === TRT_MARK) return l; } return null; };
+// 글 속 구분 줄들 (구역 목록에 있는 이름만)
+function findMarks(doc) {
+  const byMark = new Map(noteSections().filter(x => x.mark).map(x => [x.mark, x])), out = [];
+  for (let i = 1; i <= doc.lines; i++) { const l = doc.line(i); const x = byMark.get(l.text.replace(/[ \t]+$/, '')); if (x) out.push({ line: l, sec: x }); }
+  return out;
+}
+const findMark = doc => findMarks(doc)[0]?.line || null;
 const trtDeco = StateField.define({
   create: st => buildTrtDeco(st.doc),
   update: (d, tr) => tr.docChanged ? buildTrtDeco(tr.state.doc) : d,
   provide: f => [EditorView.decorations.from(f), EditorView.atomicRanges.of(v => v.state.field(f))],
 });
 function buildTrtDeco(doc) {
-  const l = findMark(doc); if (!l) return Decoration.none;
+  const ms = findMarks(doc); if (!ms.length) return Decoration.none;
   const r = [Decoration.widget({ widget: new SynHead(), side: -1, block: true }).range(0)];
-  r.push(Decoration.line({ class: 'cm-trt-line' }).range(l.from), Decoration.replace({ widget: new TrtDivider() }).range(l.from, l.to));
+  for (const m of ms) r.push(Decoration.line({ class: 'cm-trt-line' }).range(m.line.from), Decoration.replace({ widget: new TrtDivider(m.sec.label, m.sec.id) }).range(m.line.from, m.line.to));
   return Decoration.set(r, true);
 }
 // 구분선을 누르면 시놉시스 끝으로
 const trtClick = EditorView.domEventHandlers({ mousedown(e, view) {
-  if (!e.target.closest?.('.cm-trt-div, .cm-trt-line')) return false;
-  const l = findMark(view.state.doc); if (!l) return false;
+  const lineEl = e.target.closest?.('.cm-trt-line'); if (!lineEl) return false;
+  let l; try { l = view.state.doc.lineAt(view.posAtDOM(lineEl)); } catch { return false; } // 누른 구분선 바로 앞 구역 끝으로
   e.preventDefault(); view.focus(); view.dispatch({ selection: { anchor: Math.max(0, l.from - 1) } }); return true;
 } });
 const trtGuard = EditorState.changeFilter.of(tr => {
   if (!['input', 'delete', 'move'].some(t => tr.isUserEvent(t))) return true; // 다른 기기에서 받은 내용 등은 그대로
-  const l = findMark(tr.startState.doc); if (!l) return true;
+  const ms = findMarks(tr.startState.doc); if (!ms.length) return true;
   let ok = true;
   tr.changes.iterChanges((fa, ta) => {
-    if (ta > fa) { if (fa < l.to + 1 && ta > l.from - 1) ok = false; } // 구분 줄이나 그 앞뒤 줄바꿈을 지움
-    else if (fa >= l.from && fa <= l.to) ok = false;                  // 구분 줄 안에 글을 넣음
+    for (const { line: l } of ms) {
+      if (ta > fa) { if (fa < l.to + 1 && ta > l.from - 1) ok = false; } // 구분 줄이나 그 앞뒤 줄바꿈을 지움
+      else if (fa >= l.from && fa <= l.to) ok = false;                  // 구분 줄 안에 글을 넣음
+    }
   });
   return ok;
 });
@@ -777,7 +839,7 @@ function makeCmSeg(node, { treatment = false } = {}) {
   attachMouseControl(seg.view);
   seg.view.contentDOM.setAttribute('contenteditable', 'false');
   const docText = () => seg.view.state.doc.toString();
-  seg.get = () => { const t = docText(); if (!treatment) return t; const { syn, trt } = splitNote(t); return joinNote(syn, trt); };
+  seg.get = () => { const t = docText(); return treatment ? joinNote(splitNote(t)) : t; };
   seg.set = v => { seg.settingValue = true; seg.view.setState(make(inDoc(v))); seg.settingValue = false; seg.saved = v; };
   // 바뀐 부분만 바꿔 끼움: 커서·되돌리기 기록이 유지됨 (다른 기기에서 받은 내용을 넣을 때)
   seg.replace = v => {
@@ -904,8 +966,12 @@ function openEditor() {
     const docs = store.descendantsDocs(n.id);
     let subs = 0; const count = pid => store.children(pid).forEach(c => { if (c.type === 'folder') { subs++; count(c.id); } }); count(n.id);
     const meta = [`문서 ${fmt(docs.length)}개`, subs ? `하위 폴더 ${fmt(subs)}개` : null, `${fmt(store.folderChars(n.id))}자`].filter(Boolean).join(' · ');
+    // + : 메모에 구역 추가 (이름을 넣으면 맨 아래에 '이름' 구분선이 생김, 모든 폴더 공통)
+    const addSec = el('button', { type: 'button', class: 'icon fh-add', title: '메모 구역 추가', 'aria-label': '메모 구역 추가' },
+      svgEl('<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 4v10M4 9h10"/></svg>'));
+    addSec.onclick = () => addNoteSection();
     const head = el('div', { class: 'folder-head' },
-      el('div', { class: 'fh-title' }, nodeIcon(n), el('span', { text: n.title })),
+      el('div', { class: 'fh-title' }, nodeIcon(n), el('span', { text: n.title }), addSec),
       el('div', { class: 'fh-meta', text: meta }));
     // 메모는 처음 쓸 때 만들어짐 (빈 폴더마다 파일이 생기지 않게)
     const note = store.noteOf(n.id);
@@ -978,7 +1044,7 @@ store.on(async (kind, id) => {
   }
   if (kind === 'chats') { chat?.reload(); return; }
   if (kind === 'icon') { const c = localStorage.getItem('writer.iconCustom'); if (c && !iconList().includes(c)) saveIconList([...iconList(), c]); applyIcon(); return; }
-  if (kind === 'settings') { deployEtag = null; checkDeploy(); chat?.render(); applyLayout(); return; }
+  if (kind === 'settings') { deployEtag = null; checkDeploy(); chat?.render(); noteSectionsChanged(); applyLayout(); synopsis.load(); return; }
   if (kind === 'project') { if (!projectName.isContentEditable) projectName.textContent = localStorage.getItem('writer.projectName') || '원고'; return; }
   if (kind === 'remote' || kind === 'note-saved') synopsis.refresh(); // 오른쪽 시놉시스도 최신으로
   if (kind !== 'remote') return;
@@ -1010,7 +1076,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.2.5';
+const APP_VERSION = '1.3.0';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1100,17 +1166,20 @@ function updateDocks({ user = false } = {}) {
   layoutDock(left); layoutDock($('#dock-right'));
   document.body.classList.toggle('dock-left-open', !!left.querySelector('.panel:not(.folded)'));
   const ids = q => [...document.querySelectorAll(q)].map(p => p.dataset.panel);
-  const v = JSON.stringify({ left: ids('#dock-left > .panel'), right: ids('#dock-right > .panel'), hidden: ids('#panel-store > .panel'), folded: ids('.panel.folded') });
+  const v = JSON.stringify({ left: ids('#dock-left > .panel'), right: ids('#dock-right > .panel'), hidden: ids('#panel-store > .panel'), folded: ids('.panel.folded'), pos: panelPos });
   const before = localStorage.getItem('writer.panels');
   localStorage.setItem('writer.panels', v);
   if (user && !applyingLayout && v !== before) { localStorage.setItem('writer.settingsPending', '1'); sync.soon(800); }
 }
 const foldPanel = {};
+var panelPos = {}; // 숨기기 직전 자리 {사이드바, 앞·뒤 탭} — 다시 켜면 그 자리로
 function applyLayout() {
   applyingLayout = true;
   try {
     // 저장된 배치대로. 배치에 없는 탭(새로 생긴 Treatment 등)은 숨겨 두고 ⋯ 메뉴에서 꺼냄
     const saved = JSON.parse(localStorage.getItem('writer.panels') || 'null') || { right: ['synopsis', 'ai'], left: [] };
+    if (saved.pos && typeof saved.pos === 'object') panelPos = saved.pos;
+    ensureNotePanels();
     const seen = new Set();
     for (const side of ['right', 'left']) {
       const dock = $(side === 'left' ? '#dock-left' : '#dock-right');
@@ -1120,8 +1189,8 @@ function applyLayout() {
     }
     document.querySelectorAll('.panel').forEach(p => { if (!seen.has(p.dataset.panel) && p.parentElement.id !== 'panel-store') $('#panel-store').append(p); });
     if (!seen.size) $('#dock-right').append(panelEl('synopsis')); // 모두 숨겨진 채로 저장됐으면 하나는 보이게
-    if (Array.isArray(saved.folded)) for (const id of ['synopsis', 'treatment', 'ai']) {
-      const want = saved.folded.includes(id), p = panelEl(id);
+    if (Array.isArray(saved.folded)) for (const id of panelIds()) {
+      const want = saved.folded.includes(id), p = panelEl(id); if (!p) continue;
       if (p.classList.contains('folded') === want) continue;
       if (id === 'ai') $('#chat-fold').click(); else foldPanel[id](want);
     }
@@ -1131,16 +1200,10 @@ function applyLayout() {
 }
 let panelDrag = null, panelDragEnd = 0;
 function setupPanels() {
-  // 접기: AI는 원래 접기 그대로, Synopsis·Treatment도 같은 모양
-  for (const [id, btn, key] of [['synopsis', '#syn-fold', 'writer.synFolded'], ['treatment', '#trt-fold', 'writer.trtFolded']]) {
-    const p = panelEl(id);
-    const fold = (f, user, init) => { p.classList.toggle('folded', f); p.querySelector('.caret').classList.toggle('open', !f); localStorage.setItem(key, f ? '1' : ''); if (!init) updateDocks({ user }); };
-    foldPanel[id] = fold;
-    fold(localStorage.getItem(key) === '1', false, true); // 처음엔 배치 저장 전이라 저장하지 않음
-    $(btn).addEventListener('click', () => { if (Date.now() - panelDragEnd < 300) return; fold(!p.classList.contains('folded'), true); });
-  }
-  // ⋯: 쓸 수 있는 탭 목록. 보이는 탭은 체크, 누르면 보이기/숨기기 (마지막 하나는 숨길 수 없음)
-  document.querySelectorAll('.panel-more').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); openPanelMenu(b); }));
+  // 접기: AI는 원래 접기 그대로, Synopsis·Treatment(와 직접 만든 구역 탭)도 같은 모양
+  wireNotePanel(panelEl('synopsis'), 'writer.synFolded');
+  wireNotePanel(panelEl('treatment'), 'writer.trtFolded');
+  $('#chat .panel-more').addEventListener('click', e => { e.stopPropagation(); openPanelMenu(e.currentTarget); });
   // 끌어서 놓은 직후의 클릭은 접기로 받지 않음
   $('#chat-fold').addEventListener('click', e => {
     if (Date.now() - panelDragEnd < 300) { e.stopImmediatePropagation(); e.preventDefault(); return; }
@@ -1148,13 +1211,42 @@ function setupPanels() {
   }, true);
   applyLayout();
 }
-const PANEL_NAMES = [['synopsis', 'Synopsis'], ['treatment', 'Treatment'], ['ai', 'AI']];
+// 탭 목록: 메모 구역(Synopsis, Treatment, 직접 만든 구역) 다음에 AI
+const panelNames = () => [...noteSections().map(x => [x.panel, x.label]), ['ai', 'AI']];
+const panelIds = () => panelNames().map(x => x[0]);
+function wireNotePanel(p, key) {
+  const fold = (f, user, init) => { p.classList.toggle('folded', f); p.querySelector('.caret').classList.toggle('open', !f); localStorage.setItem(key, f ? '1' : ''); if (!init) updateDocks({ user }); };
+  foldPanel[p.dataset.panel] = fold;
+  fold(localStorage.getItem(key) === '1', false, true); // 처음엔 배치 저장 전이라 저장하지 않음
+  p.querySelector('.chat-fold').addEventListener('click', () => { if (Date.now() - panelDragEnd < 300) return; fold(!p.classList.contains('folded'), true); });
+  // ⋯: 쓸 수 있는 탭 목록. 보이는 탭은 체크, 누르면 보이기/숨기기 (마지막 하나는 숨길 수 없음)
+  p.querySelector('.panel-more').addEventListener('click', e => { e.stopPropagation(); openPanelMenu(e.currentTarget); });
+}
+// 직접 만든 구역의 탭: 처음엔 숨겨 둔 채 만들고 ⋯에서 꺼냄
+var notePanelReg = new Map();
+function ensureNotePanels() {
+  for (const x of noteSections()) {
+    if (!x.custom || panelEl(x.panel)) continue;
+    const ta = el('textarea', { class: 'note-ta', placeholder: '', spellcheck: 'false', 'aria-label': x.label });
+    const label = el('span', { class: 'syn-folder' }), empty = el('p', { class: 'syn-empty', hidden: '', text: `폴더 안의 문서를 열면 그 폴더의 ${x.label}이(가) 보여요.` });
+    const p = el('section', { class: 'panel', 'data-panel': x.panel },
+      el('div', { class: 'chat-head panel-head' },
+        el('button', { class: 'chat-fold', type: 'button', 'aria-label': `${x.label} 접기/펴기` }, $('#trt-fold .caret').cloneNode(true), el('span', { text: x.label })),
+        label, $('#treatment .panel-more').cloneNode(true)),
+      el('div', { class: 'syn-body' }, ta, empty));
+    $('#panel-store').append(p);
+    wireNotePanel(p, 'writer.fold.' + x.panel);
+    notePanelReg.set(x.panel, notePanel({ ta, label, empty, part: x.id }));
+  }
+}
 const ICON_CHECK = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 9.5 3.2 3L14 5.5"/></svg>';
 function openPanelMenu(btn) {
   const here = btn.closest('.panel'), dock = here.parentElement;
+  ensureNotePanels();
+  const names = panelNames().filter(([id]) => panelEl(id));
   const visible = id => panelEl(id).parentElement.id !== 'panel-store';
-  const shown = PANEL_NAMES.filter(([id]) => visible(id)).length;
-  openMenu(btn, PANEL_NAMES.map(([id, name]) => {
+  const shown = names.filter(([id]) => visible(id)).length;
+  openMenu(btn, names.map(([id, name]) => {
     const on = visible(id);
     const b = el('button', { type: 'button', class: 'check-item' + (on ? ' on' : '') }, el('span', { text: name }));
     b.append(svgEl(ICON_CHECK, 'check-ico'));
@@ -1162,12 +1254,26 @@ function openPanelMenu(btn) {
     b.onclick = () => {
       closeMenu();
       const p = panelEl(id);
-      if (on) $('#panel-store').append(p);
-      else {
-        // 정해진 순서(Synopsis → Treatment → AI)를 지켜 이 사이드바에 끼움
-        const order = PANEL_NAMES.map(x => x[0]);
-        const next = [...dock.querySelectorAll(':scope > .panel')].find(q => order.indexOf(q.dataset.panel) > order.indexOf(id));
-        dock.insertBefore(p, next || null); p.classList.remove('folded'); p.querySelector('.caret')?.classList.add('open'); if (id === 'synopsis') localStorage.setItem('writer.synFolded', ''); if (id === 'treatment') localStorage.setItem('writer.trtFolded', ''); if (id === 'ai') localStorage.setItem('writer.chatFolded', ''); }
+      if (on) {
+        // 숨기기 직전 자리를 기억 (어느 사이드바, 바로 앞·뒤 탭)
+        const sib = (el, dir) => { let q = el[dir]; while (q && !q.classList?.contains('panel')) q = q[dir]; return q?.dataset.panel || null; };
+        panelPos[id] = { side: p.parentElement.id === 'dock-left' ? 'left' : 'right', after: sib(p, 'previousElementSibling'), before: sib(p, 'nextElementSibling') };
+        $('#panel-store').append(p);
+      } else {
+        const pos = panelPos[id];
+        const inDock = (d, pid) => { const q = pid && panelEl(pid); return q && q.parentElement === d ? q : null; };
+        let d = dock, ref;
+        if (pos) {
+          // 마지막에 있던 자리로: 그 사이드바에서 원래 앞 탭 뒤, 없으면 원래 뒤 탭 앞
+          d = $(pos.side === 'left' ? '#dock-left' : '#dock-right');
+          const a = inDock(d, pos.after), bfr = inDock(d, pos.before);
+          ref = a ? (() => { let q = a.nextElementSibling; while (q && !q.classList.contains('panel')) q = q.nextElementSibling; return q; })() : bfr || (pos.after === null ? d.querySelector(':scope > .panel') : null);
+        } else {
+          // 처음 켜는 탭: 정해진 순서(Synopsis → Treatment → 직접 만든 구역 → AI)로 이 사이드바에
+          const order = panelIds();
+          ref = [...d.querySelectorAll(':scope > .panel')].find(q => order.indexOf(q.dataset.panel) > order.indexOf(id)) || null;
+        }
+        d.insertBefore(p, ref || null); p.classList.remove('folded'); p.querySelector('.caret')?.classList.add('open'); if (id === 'synopsis') localStorage.setItem('writer.synFolded', ''); else if (id === 'treatment') localStorage.setItem('writer.trtFolded', ''); else if (id === 'ai') localStorage.setItem('writer.chatFolded', ''); else localStorage.setItem('writer.fold.' + id, ''); }
       updateDocks({ user: true }); synopsis.load();
     };
     return b;
@@ -1246,7 +1352,7 @@ function notePanel({ ta, label, empty, part, name }) {
     let m = store.noteOf(folderId);
     const cur = m ? await store.getText(m.id) : '';
     const parts = splitNote(cur); parts[part] = ta.value;
-    const text = joinNote(parts.syn, parts.trt);
+    const text = joinNote(parts);
     if (text === cur) return;
     if (!m) { if (!text) return; m = await store.createNote(folderId); }
     await store.setText(m.id, text);
@@ -1281,10 +1387,11 @@ const notePanels = [
   notePanel({ ta: $('#syn-text'), label: $('#syn-folder'), empty: $('#syn-empty'), part: 'syn' }),
   notePanel({ ta: $('#trt-text'), label: $('#trt-folder'), empty: $('#trt-empty'), part: 'trt' }),
 ];
+const allNotePanels = () => [...notePanels, ...notePanelReg.values()];
 const synopsis = {
-  load: () => Promise.all(notePanels.map(x => x.load())),
-  refresh: () => notePanels.forEach(x => x.refresh()),
-  save: () => Promise.all(notePanels.map(x => x.save())),
+  load: () => Promise.all(allNotePanels().map(x => x.load())),
+  refresh: () => allNotePanels().forEach(x => x.refresh()),
+  save: () => Promise.all(allNotePanels().map(x => x.save())),
 };
 
 /* ───────────── AI 지침: 모든 AI 대화에 항상 맨 앞에 함께 보내는 공통 지침 (드라이브 'AI 지침.md') ───────────── */

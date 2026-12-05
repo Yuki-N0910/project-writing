@@ -156,7 +156,7 @@ async function syncIcon(rootId) {
 }
 
 // 기기 사이에 공유할 설정(GitHub 읽기 토큰 등): 드라이브 프로젝트 폴더의 '앱 설정.json'
-const SHARED = ['writer.ghToken', 'writer.apiKey', 'writer.panels']; // 드라이브 '앱 설정.json'으로 모든 기기에 공유 (탭 배치 포함)
+const SHARED = ['writer.ghToken', 'writer.apiKey', 'writer.panels', 'writer.noteSections']; // 드라이브 '앱 설정.json'으로 모든 기기에 공유 (탭 배치 포함)
 async function syncSettings(rootId) {
   const remote = await drive.findRole('settings');
   if (localStorage.getItem('writer.settingsPending')) {
@@ -176,7 +176,7 @@ async function syncSettings(rootId) {
   if (!remote || remote.version === localStorage.getItem('writer.settingsRemoteVersion')) return;
   try {
     const data = JSON.parse(await drive.download(remote.id));
-    for (const k of SHARED) { if (data[k]) localStorage.setItem(k, data[k]); else if (k !== 'writer.panels') localStorage.removeItem(k); } // 배치가 아직 없는 파일이면 이 기기 배치 유지
+    for (const k of SHARED) { if (data[k]) localStorage.setItem(k, data[k]); else if (k !== 'writer.panels' && k !== 'writer.noteSections') localStorage.removeItem(k); } // 배치가 아직 없는 파일이면 이 기기 배치 유지
     localStorage.setItem('writer.settingsRemoteVersion', remote.version);
     store.notify('settings');
   } catch {}
