@@ -37,6 +37,11 @@ export const CONTINUE = '앞의 답이 길이 제한으로 중간에 끊겼어. 
 export function joinCont(out, part) {
   const a = out.trimEnd();
   let b = part.replace(/^\s*(?:\(?이어서\)?|계속)[:.…\s]*\n/, '');
+  // 이어 쓰라고 해도 처음부터 다시 쓰는 경우: 끊긴 곳(a의 끝 40자)을 b 안에서 찾으면 그 뒤만, 못 찾으면 b가 a의 앞부분을 되풀이한 것이니 새 내용 없음
+  const probe = a.slice(-40);
+  if (probe.trim().length >= 15) { const at = b.indexOf(probe); if (at >= 0) return a + b.slice(at + probe.length); }
+  const head = b.trimStart().slice(0, 30);
+  if (head.length >= 15 && a.includes(head)) return a;
   // b의 앞부분이 a의 끝과 겹치면(앞 문장을 다시 쓴 경우) 겹친 만큼 버림
   const tail = a.slice(-400);
   for (let n = Math.min(tail.length, b.length); n >= 8; n--) {
@@ -45,6 +50,13 @@ export function joinCont(out, part) {
   // 줄 경계에서 끊겼으면 줄바꿈을 살림
   const sep = /\n\s*$/.test(out) && !/^\s*\n/.test(b) ? '\n' : '';
   return a + sep + b;
+}
+
+// 받침에 맞는 조사: jo('지아','이','가') → '지아가' (한글이 아니면 '이(가)'처럼 둘 다)
+export function jo(w, withB, noB) {
+  const ch = (w || '').trim().slice(-1), code = ch.charCodeAt(0) - 0xAC00;
+  if (code < 0 || code > 11171) return `${w}${withB}(${noB})`;
+  return w + (code % 28 ? withB : noB);
 }
 
 export const whoLabel = g => (g === 'she' ? 'Who is she?' : g === 'they' ? 'Who are they?' : 'Who is he?');
@@ -245,9 +257,7 @@ export function initTalk(h) {
       row.append(el('div', { class: 'talk-bub', text }));
       prev = from; frag.append(row); return row;
     };
-    if (scans.has(c.id)) frag.append(el('div', { class: 'talk-banner' }, el('span', { class: 'talk-scan-dot' }), el('span', { text: `원고를 읽고 ${c.title}을(를) 정리하는 중이에요` })));
-    else if (!(await store.getText(c.id)).trim()) frag.append(el('div', { class: 'talk-banner' }, el('span', { text: `${c.title} 정리가 비어 있어요. 정리가 있어야 ${c.title}답게 대답해요.` }),
-      el('button', { type: 'button', class: 'inline-ok', text: savedScan(c.id)?.notes ? '이어서 정리' : '원고에서 정리하기', onclick: () => { const r = !!savedScan(c.id)?.notes; tab = 'who'; render(); scanBook(c, { resume: r }); } })));
+    const banner = await scanBanner(c); if (banner) frag.append(banner);
     if (chat.memory && chat.messages.length > KEEP_RECENT) frag.append(el('div', { class: 'talk-sys', text: '더 앞의 대화는 줄여서 기억하고 있어요' }));
     for (const m of chat.messages) {
       const d = new Date(m.at), day = isNaN(d) ? '' : `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.`;
@@ -262,8 +272,10 @@ export function initTalk(h) {
       else { const row = el('div', { class: 'talk-msg them' }, prev === 'char' ? el('span', { class: 'talk-av-gap' }) : face(c, 30), el('div', { class: 'talk-typing', 'aria-label': '입력 중' }, el('i'), el('i'), el('i'))); frag.append(row); }
     }
     const f = failed.get(c.id);
-    if (f && !b) frag.append(el('div', { class: 'talk-fail' }, el('span', { text: f }), el('button', { type: 'button', class: 'inline-ok', text: '다시 받기', onclick: () => { failed.delete(c.id); reply(c); } })));
-    if (!chat.messages.length && !b) frag.append(el('p', { class: 'syn-empty talk-hint', text: `${c.title}에게 말을 걸어 보세요. ${whoLabel(c.gender)}에 정리한 내용과 참고 원고를 바탕으로 ${c.title}답게 대답해요.` }));
+    if (f && !b) frag.append(el('div', { class: 'talk-fail' }, el('span', { text: f }), el('button', { type: 'button', class: 'inline-ok', text: '다시 받기', onclick: () => { failed.delete(c.id); reply(c, { opener: !chat.messages.length }); } })));
+    if (!chat.messages.length && !b) frag.append(el('p', { class: 'syn-empty talk-hint', text: scans.has(c.id) && savedScan(c.id)?.greet
+      ? `정리가 끝나면 ${jo(c.title, '이', '가')} 먼저 인사해요. 그 전에 말을 걸어도 돼요.`
+      : `${c.title}에게 말을 걸어 보세요. ${whoLabel(c.gender)}에 정리한 내용과 참고 원고를 바탕으로 ${c.title}답게 대답해요.` }));
     const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 40 || !log.childElementCount;
     log.replaceChildren(frag);
     if (stick) log.scrollTop = log.scrollHeight;
@@ -279,7 +291,7 @@ export function initTalk(h) {
       // 비어 있을 때만 보이는 안내 (편집기와 같이 한 번만 만듦)
       const hint = el('p', { class: 'syn-empty talk-who-hint', text: `${c.title}의 성격, 말투, 과거, 관계, 비밀 같은 것을 줄글로 정리해 두세요. 대화할 때 이 내용을 바탕으로 대답해요.` });
       const me = who = { ed, hint, id: c.id, timer: null, loaded: false };
-      ed.addEventListener('input', () => { clearTimeout(me.timer); me.timer = setTimeout(() => saveWho(), 700); if (me.status && !scans.has(c.id) && !scanErr.has(c.id) && !savedScan(c.id)) me.status.hidden = !!ed.value.trim(); });
+      ed.addEventListener('input', () => { clearTimeout(me.timer); me.timer = setTimeout(() => saveWho(), 700); if (me.status && !scanView(c)) me.status.hidden = !!ed.value.trim(); });
       ed.addEventListener('blur', () => saveWho());
       store.getText(c.id).then(t => { if (who === me) { ed.value = t; me.loaded = true; hint.hidden = !!t.trim(); scanStatus(c); } });
     }
@@ -338,14 +350,14 @@ export function initTalk(h) {
         sync.soon(1000); render();
       } },
       { label: '대화 지우기', run: async () => {
-        if (!(await confirmBox('대화를 지울까요?', `${c.title}와(과)의 대화가 모두 지워져요. ${whoLabel(c.gender)} 정리는 그대로 남아요.`, '지우기'))) return;
+        if (!(await confirmBox('대화를 지울까요?', `${jo(c.title, '과', '와')}의 대화가 모두 지워져요. ${whoLabel(c.gender)} 정리는 그대로 남아요.`, '지우기'))) return;
         const chat = await getChat(c); chat.messages = []; chat.memory = ''; chat.memoryUpTo = ''; chat.memoryAt = 0; chat.cleared = Date.now();
         await putChat(c, chat); render();
       } },
       '-',
       { label: '인물 삭제', danger: true, run: async () => {
-        if (!(await confirmBox(`‘${c.title}’을(를) 삭제할까요?`, `${whoLabel(c.gender)} 정리와 대화가 휴지통으로 가요. 휴지통에서 되살릴 수 있어요.`, '삭제'))) return;
-        busy.get(c.id)?.ctl.abort();
+        if (!(await confirmBox(`‘${c.title}’${jo(c.title, '을', '를').slice(c.title.length)} 삭제할까요?`, `${whoLabel(c.gender)} 정리와 대화가 휴지통으로 가요. 휴지통에서 되살릴 수 있어요.`, '삭제'))) return;
+        busy.get(c.id)?.ctl.abort(); scans.get(c.id)?.ctl.abort();
         await store.remove(c.id); sync.soon(1000); room = null; render();
       } },
     ]);
@@ -382,25 +394,37 @@ export function initTalk(h) {
     Object.assign(c, { char: true, gender: res.gender, seed: '', rfrom: res.range.rfrom, rto: res.range.rto });
     await store.save(c, { silent: true });
     sync.soon(1000);
-    room = c.id; tab = 'who'; // 처음엔 정리부터
+    room = c.id; tab = 'talk'; // 대화창부터 (정리 진행은 대화창 위 띠에)
     h.showPanel();
     render();
-    scanBook(c); // 범위 원고를 끝까지 읽고 Who is에 정리
+    scanBook(c, { greet: true }); // 범위 원고를 끝까지 읽고 Who is에 정리한 뒤, 인물이 먼저 자기소개를 하며 말을 걺
   }
 
   function openRoom(id) { room = id; tab = 'talk'; render(); }
 
   /* ── 원고에서 인물 정리: 범위 원고를 끝까지 읽고 Who is에 외모·성격·말투·관계·겪은 일 ──
      원고가 길면 나눠 읽어 사실을 모은 뒤 합침. 정리 칸이 비어 있을 때만 채움 (다시 정리는 바꿈) */
-  const SCAN_CHUNK = 120000;
+  const SCAN_CHUNK = 60000; // 조각이 작을수록 한 번에 뽑는 양이 줄어 길이 한도에 덜 걸리고 빨리 끝남 (1.9.4: 120k → 60k)
+  const SCAN_PAR = 3;       // 조각을 동시에 몇 개까지 읽을지
   const rangeDocs = async c => pickedDocs(c);
-  // 중간에 끊겨도 이어서: 조각마다 모은 내용을 기기에 남겨 둠 (원고가 바뀌었으면 처음부터)
+  // 중간에 끊겨도 이어서: 조각마다 모은 내용을 기기에 남겨 둠 (원고가 바뀌었으면 처음부터). notes[k]가 null이면 아직 안 읽은 조각
   const scanKey = id => 'writer.talkScan.' + id;
   const savedScan = id => { try { return JSON.parse(localStorage.getItem(scanKey(id)) || 'null'); } catch { return null; } };
-  async function scanBook(c, { replace = false, resume = false } = {}) {
+  const doneOf = s => (s?.notes || []).filter(n => n != null).length;
+  const wait = (ms, signal) => new Promise((ok, no) => { const t = setTimeout(ok, ms); signal?.addEventListener('abort', () => { clearTimeout(t); no(new DOMException('', 'AbortError')); }, { once: true }); });
+  const visible = () => document.hidden ? new Promise(ok => document.addEventListener('visibilitychange', function f() { if (!document.hidden) { document.removeEventListener('visibilitychange', f); ok(); } })) : null;
+  // 정리하는 동안 화면이 꺼지지 않게 (꺼지거나 앱을 벗어나면 연결이 끊김). 되돌아오면 다시 잡음
+  function keepAwake() {
+    let lock = null, on = true;
+    const take = () => { if (on && !document.hidden && navigator.wakeLock) navigator.wakeLock.request('screen').then(l => { if (on) lock = l; else l.release(); }).catch(() => {}); };
+    const vis = () => { if (!document.hidden) take(); };
+    document.addEventListener('visibilitychange', vis); take();
+    return () => { on = false; document.removeEventListener('visibilitychange', vis); lock?.release().catch(() => {}); };
+  }
+  async function scanBook(c, { replace = false, resume = false, greet = false } = {}) {
     if (scans.has(c.id)) return;
     scanErr.delete(c.id);
-    if (!chatPrefs.key()) { scanErr.set(c.id, '원고를 읽어 정리하려면 설정 → 연결 키에 Claude API 키가 필요해요.'); redrawWho(c); return; }
+    if (!chatPrefs.key()) { scanErr.set(c.id, '원고를 읽어 정리하려면 설정 → 연결 키에 Claude API 키가 필요해요.'); redrawScan(c); return; }
     const docs = await rangeDocs(c);
     const chunks = []; let cur = '';
     for (const d of docs) {
@@ -411,55 +435,83 @@ export function initTalk(h) {
     if (cur.trim()) chunks.push(cur);
     if (!chunks.some(x => x.replace(/^## .*$/gm, '').trim())) { // 조용히 끝내지 않고 이유를 보여 줌
       scanErr.set(c.id, docs.length ? '참고 원고에 아직 내용이 없어요.' : '참고 원고 범위에 문서가 없어요. 설정에서 참고 원고를 골라 주세요.');
-      redrawWho(c); return;
+      redrawScan(c); return;
     }
     const name = c.title, sig = docs.map(d => d.id + ':' + (d.chars || 0)).join(',');
     let saved = savedScan(c.id);
-    if (!resume || !saved || saved.sig !== sig || saved.total !== chunks.length) saved = { sig, total: chunks.length, notes: [], replace };
-    const state = { done: saved.notes.length, total: chunks.length };
-    scans.set(c.id, state); redrawWho(c);
+    if (!resume || !saved || saved.sig !== sig || saved.total !== chunks.length) saved = { sig, total: chunks.length, notes: [], replace, greet };
+    saved.notes = chunks.map((_, k) => saved.notes[k] ?? null);
+    const ctl = new AbortController();
+    const state = { done: doneOf(saved), total: chunks.length, phase: 'read', got: 0, retry: '', ctl };
+    scans.set(c.id, state);
+    let tickT = 0; const tick = () => { if (!tickT) tickT = setTimeout(() => { tickT = 0; if (scans.get(c.id) === state) redrawScan(c); }, 400); };
+    redrawScan(c);
     const keep = () => localStorage.setItem(scanKey(c.id), JSON.stringify(saved));
     keep();
-    // 길이 한도(max_tokens)에 걸려 잘리면, 쓴 데까지를 이어 받아 끝까지 씀 (1.9.1: 잘린 채 넘어가던 문제)
-    // 1.9.3: 최신 모델은 assistant로 끝나는 요청(prefill)을 거절(400)하므로, 끊긴 답 뒤에 '이어 써' 사용자 메시지를 붙여 보냄
+    const release = keepAwake();
+    // 서버가 붐비거나(429·5xx) 연결이 끊기면 잠시 뒤 다시 (앱을 벗어나 끊겼으면 돌아올 때까지 기다렸다가)
+    const retrying = async run => {
+      for (let n = 0; ; n++) {
+        try { const r = await run(); if (state.retry) { state.retry = ''; tick(); } return r; } catch (e) {
+          if (e.name === 'AbortError' || !e.retry || n >= 4) throw e;
+          const why = e.status === 429 ? '요청 몰림' : e.status === 529 || /붐벼/.test(e.message) ? '서버 혼잡' : e.status ? '서버 오류' : '연결 끊김';
+          state.retry = `${why}, 다시 시도 중`; redrawScan(c);
+          await visible(); await wait((e.after || [3, 8, 20, 40][n]) * 1000, ctl.signal);
+        }
+      }
+    };
+    // 길이 한도(max_tokens)에 걸려 잘리면 끊긴 답 + '이어 써' 사용자 메시지로 이어 받음 (최신 모델은 prefill을 400으로 거절)
+    // 원고 조각은 캐시해 두어, 이어 받을 때 다시 읽는 값이 거의 들지 않게 함
     const ask1 = async (system, user, tokens) => {
       let out = '';
-      for (let k = 0; k < 4; k++) {
-        const msgs = [{ role: 'user', content: user }];
+      for (let k = 0; k < 3; k++) {
+        const msgs = [{ role: 'user', content: [{ type: 'text', text: user, cache_control: { type: 'ephemeral' } }] }];
         if (out) msgs.push({ role: 'assistant', content: out.trimEnd() }, { role: 'user', content: CONTINUE });
         let part = '';
-        const stop = await stream([{ type: 'text', text: system }], msgs, undefined, t => { part += t; }, tokens);
-        out = out ? joinCont(out, part) : part;
+        const stop = await retrying(() => { state.got -= part.length; part = ''; return stream([{ type: 'text', text: system }], msgs, ctl.signal, t => { part += t; state.got += t.length; tick(); }, tokens); });
+        if (stop === 'refusal') throw new Error('Claude가 이 원고로는 정리를 거절했어요.');
+        if (!out) { out = part; } else { const joined = joinCont(out, part); if (joined.length <= out.trimEnd().length) break; out = joined; } // 새로 이어진 게 없으면 그만
         if (stop !== 'max_tokens') break;
       }
       return out.trim();
     };
     try {
-      for (let k = saved.notes.length; k < chunks.length; k++) { // 1단계: 나눠 읽으며 사실 모으기 (회차 표시는 2단계에서 변화를 적을 때만 씀)
-        saved.notes.push(await ask1(EXTRACT(name), chunks[k], 8000));
-        keep(); state.done++; redrawWho(c);
-      }
+      // 1단계: 조각을 나눠(동시에 몇 개씩) 읽으며 이 인물에 대한 사실 모으기
+      const todo = saved.notes.map((n, k) => (n == null ? k : -1)).filter(k => k >= 0);
+      const worker = async () => {
+        while (todo.length && !ctl.signal.aborted) {
+          const k = todo.shift();
+          const note = await ask1(EXTRACT(name), chunks[k], 6000);
+          if (ctl.signal.aborted) return;
+          saved.notes[k] = note; keep(); state.done++; tick();
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(SCAN_PAR, todo.length) }, () => worker().catch(e => { ctl.abort(); throw e; }))); // 하나가 실패하면 나머지도 멈추고 그 이유를 보여 줌
       const useful = saved.notes.filter(n => n && !/^없음[.\s]*$/.test(n));
-      if (!useful.length) { localStorage.removeItem(scanKey(c.id)); scanErr.set(c.id, `참고 원고에서 ‘${name}’을(를) 찾지 못했어요. 이름이 원고와 같은지, 참고 원고 범위가 맞는지 확인해 주세요.`); return; }
+      if (!useful.length) { localStorage.removeItem(scanKey(c.id)); scanErr.set(c.id, `참고 원고에서 ‘${name}’${jo(name, '을', '를').slice(name.length)} 찾지 못했어요. 이름이 원고와 같은지, 참고 원고 범위가 맞는지 확인해 주세요.`); return; }
       // 2단계: 하나로 합쳐 정해진 모양으로 (조각이 하나여도 모양을 맞추려고 거침)
+      state.phase = 'compose'; state.got = 0; redrawScan(c);
       const summary = await ask1(COMPOSE(name, c.gender), useful.map((n, i) => `# 부분 ${i + 1}\n${n}`).join('\n\n'), 8000);
       const text = cleanSummary(summary, name);
+      if (!text) throw new Error('정리한 내용이 비어 있어요.');
       const now = (await store.getText(c.id)).trim();
       if (!now || saved.replace) await store.setText(c.id, text);
       else await store.setText(c.id, `${now}\n\n— 원고에서 정리한 내용 —\n${text}`); // 그사이 직접 쓴 게 있으면 지우지 않고 뒤에 붙임
       localStorage.removeItem(scanKey(c.id));
       sync.soon(1000);
       if (who?.id === c.id) { const t = await store.getText(c.id); who.ed.value = t; who.loaded = true; who.hint.hidden = !!t.trim(); }
+      if (greet || saved.greet) { scans.delete(c.id); opener(c); } // 새 인물: 정리가 끝나면 먼저 말을 걺
     } catch (e) {
-      scanErr.set(c.id, `원고 정리가 ${state.total > 1 ? `${state.done}/${state.total}에서 ` : ''}멈췄어요. ${e.message || ''}`.trim());
-    } finally { scans.delete(c.id); redrawWho(c); if (room === c.id && tab === 'talk') drawLog(c); }
+      if (e.name !== 'AbortError') scanErr.set(c.id, `원고 정리가 ${state.total > 1 && state.phase === 'read' ? `${state.done}/${state.total}에서 ` : ''}멈췄어요. ${e.message || ''}`.trim());
+    } finally { release(); clearTimeout(tickT); scans.delete(c.id); redrawScan(c); }
   }
   // 1단계 지시: 원고 조각에서 이 인물에 대한 사실 모으기
   const EXTRACT = name => [
     `소설 원고 조각에서 인물 ‘${name}’에 대해 알 수 있는 것만 뽑는다. 원고에 근거한 것만 쓰고 지어내지 않는다.`,
-    `아래 항목으로 묶어 짧은 줄로 적는다. 어느 회차인지는 ‘## 제목’을 보고 줄 끝에 [4화]처럼 붙인다 (나중에 변화를 적을 때만 쓰임).`,
-    `기본(나이·연령대·학년·직업 등) / 외모 / 성격 / 말투(존댓말·반말을 누구에게 쓰는지, 말버릇, 자주 쓰는 어미, 문장 길이) / 대사(${name}이(가) 실제로 한 말을 원문 그대로, 누구에게 한 말인지 함께, 말투가 잘 드러나는 것 위주로 최대 10개) / 관계(인물마다 관계와 서로 부르는 호칭) / 겪은 일(일어난 순서대로) / 속마음·비밀(서술로 드러난 것) / 변화(호칭·말투·관계·외모·성격이 바뀐 것과 언제부터인지)`,
-    `${name}이(가) 이 조각에 나오지 않으면 "없음"이라고만 쓴다. 원고에 없는 항목은 비워 두고 "나오지 않음" 같은 말은 쓰지 않는다.`,
+    `나중에 여러 조각을 합쳐 정리할 메모이므로 핵심만 짧게 쓴다. 한 줄은 한 문장 이내, 전체 60줄 이내. 같은 내용을 되풀이하지 않는다.`,
+    `아래 항목 제목 아래에 "- "로 시작하는 줄로 적는다. 어느 회차인지는 ‘## 제목’을 보고 줄 끝에 [4화]처럼 붙인다.`,
+    `기본(나이·연령대·학년·직업 등) / 외모 / 성격 / 말투(존댓말·반말을 누구에게 쓰는지, 말버릇, 어미) / 대사(${name}이(가) 실제로 한 말을 원문 그대로, 누구에게 한 말인지 함께, 말투가 잘 드러나는 것 최대 5개) / 관계(인물마다 관계와 서로 부르는 호칭) / 겪은 일(중요한 일만 일어난 순서대로) / 속마음·비밀(서술로 드러난 것) / 변화(호칭·말투·관계·외모·성격이 바뀐 것과 언제부터인지)`,
+    `${name}이(가) 이 조각에 나오지 않으면 "없음"이라고만 쓴다. 원고에 없는 항목은 비워 두고 "나오지 않음" 같은 말은 쓰지 않는다. 메모 말고 다른 말(인사, 설명, 질문)은 쓰지 않는다.`,
   ].join('\n');
   // 2단계 지시: 모은 것을 Who is 모양으로
   const COMPOSE = (name, g) => [
@@ -470,6 +522,7 @@ export function initTalk(h) {
     '- 정리 파일 내용만 쓴다. 첫 줄은 바로 "기본"으로 시작하고, 제목 줄(예: "○○ 인물 정리")이나 작가에게 하는 말·설명·질문은 앞뒤 어디에도 쓰지 않는다.',
     '- 원고에 나오지 않는 것은 "나오지 않음"이라고 쓰지 말고 아예 뺀다.',
     '- 모은 내용이 부족하거나 중간에 끊겨 보여도 있는 것만으로 끝까지 정리한다. 더 보내 달라고 하지 않는다.',
+    '- 전체 길이는 한글 5000자 안쪽으로, 항목마다 핵심만.',
     '- 출처(몇 화에서 나왔는지)는 적지 않는다. [4화] 같은 표시도 모두 지운다.',
     '- 단, 이야기 중에 바뀐 것은 언제부터 바뀌었는지 문장으로 적는다. 예: "처음에는 유세린이라는 풀네임으로 부르다가 4화부터 세린이라고 부르기 시작". 회차는 제목 앞 번호(4화)처럼 짧게.',
     `- 말투: 존댓말·반말을 누구에게 쓰는지, 말버릇, 어미, 문장 길이를 쓰고, 마지막에 "대표 대사" 줄 아래에 ${name}의 말투가 가장 잘 드러나는 실제 대사 5개 정도를 원문 그대로 따옴표에 넣는다. 누구에게 한 말인지만 짧게 붙이고 회차는 적지 않는다.`,
@@ -486,21 +539,43 @@ export function initTalk(h) {
     lines = lines.filter(l => !/(원고에|원고에서|본문에)\s*(나오지|언급되지|드러나지|나와 있지)\s*않/.test(l)); // "나오지 않음" 줄
     return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
-  // 정리 진행·실패 줄만 바꿈 (쓰던 정리 칸은 그대로)
+  // 정리 진행·실패를 한 줄로: Who is 위 상태 줄과 Talk 대화창 위 띠가 같은 내용을 보여 줌
+  function scanView(c) {
+    const sc = scans.get(c.id), err = scanErr.get(c.id), half = savedScan(c.id);
+    const resume = () => scanBook(c, { resume: true });
+    if (sc) {
+      const got = sc.got > 0 && !sc.retry ? ` · ${sc.got.toLocaleString()}자` : '';
+      const base = sc.phase === 'compose' ? `정리 합치는 중${got}` : `원고 읽는 중 ${sc.done}/${sc.total}${got}`;
+      return { busy: true, text: sc.retry ? `${base} · ${sc.retry}` : base };
+    }
+    if (err) return { bad: true, text: err, btn: half ? ['이어서 정리', resume] : ['다시 정리', () => scanBook(c)] };
+    if (half) return { text: `원고 정리가 중간에 멈췄어요 (${doneOf(half)}/${half.total})`, btn: ['이어서 정리', resume] }; // 앱을 닫는 등으로 끊김
+    return null;
+  }
+  const viewEls = v => [el('span', { class: 'talk-scan-msg' }, ...(v.busy ? [el('span', { class: 'talk-scan-dot' })] : []), v.text), // 점은 글 첫 줄 옆에 붙음
+    v.btn ? el('button', { type: 'button', class: 'inline-ok', text: v.btn[0], onclick: v.btn[1] }) : null].filter(Boolean);
   function scanStatus(c) {
     const st = who?.id === c.id && who.status; if (!st) return;
-    const sc = scans.get(c.id), err = scanErr.get(c.id), half = savedScan(c.id), empty = who.loaded && !who.ed.value.trim();
-    const btn = (text, run) => el('button', { type: 'button', class: 'inline-ok', text, onclick: run });
-    st.classList.toggle('bad', !sc && !!err);
-    st.hidden = false;
-    if (sc) st.replaceChildren(el('span', { class: 'talk-scan-dot' }), el('span', { class: 'talk-scan-msg', text: sc.total > 1 ? `원고를 읽고 정리하는 중… (${sc.done}/${sc.total})` : '원고를 읽고 정리하는 중…' }));
-    else if (err) st.replaceChildren(el('span', { class: 'talk-scan-msg', text: err }), half?.notes?.length ? btn('이어서 정리', () => scanBook(c, { resume: true })) : btn('다시 정리', () => scanBook(c)));
-    else if (half?.notes) st.replaceChildren(el('span', { class: 'talk-scan-msg', text: `원고 정리가 중간에 멈췄어요 (${half.notes.length}/${half.total})` }), btn('이어서 정리', () => scanBook(c, { resume: true }))); // 앱을 닫는 등으로 끊김
-    else if (empty) st.replaceChildren(el('span', { class: 'talk-scan-msg', text: '아직 정리가 없어요. 참고 원고를 읽고 외모·성격·말투·관계·겪은 일을 정리할 수 있어요.' }), btn('원고에서 정리하기', () => scanBook(c)));
-    else st.hidden = true;
+    const v = scanView(c) || (who.loaded && !who.ed.value.trim() ? { text: '아직 정리가 없어요. 참고 원고를 읽고 외모·성격·말투·관계·겪은 일을 정리할 수 있어요.', btn: ['원고에서 정리하기', () => scanBook(c)] } : null);
+    st.classList.toggle('bad', !!v?.bad);
+    st.hidden = !v;
+    if (v) st.replaceChildren(...viewEls(v));
     who.hint.hidden = true; // 안내는 위 줄이 대신함
   }
-  const redrawWho = c => { if (room === c.id && tab === 'who' && who?.id === c.id) scanStatus(c); else if (!room) renderList(); };
+  // 대화창 위 띠: 정리 중이거나 멈췄거나, 정리가 비어 있을 때
+  async function scanBanner(c) {
+    const v = scanView(c) || (!(await store.getText(c.id)).trim() ? { text: `${c.title} 정리가 비어 있어요. 정리가 있어야 ${c.title}답게 대답해요.`, btn: ['원고에서 정리하기', () => scanBook(c)] } : null);
+    return v ? el('div', { class: 'talk-banner' + (v.bad ? ' bad' : ''), role: 'status' }, ...viewEls(v)) : null;
+  }
+  async function redrawScan(c) {
+    if (!room) { renderList(); return; }
+    if (room !== c.id) return;
+    if (tab === 'who') { if (who?.id === c.id) scanStatus(c); return; }
+    const log = body.querySelector('.talk-log'); if (!log) return;
+    const old = log.querySelector('.talk-banner'), nb = await scanBanner(c);
+    if (room !== c.id || tab !== 'talk') return;
+    if (old && nb) old.replaceWith(nb); else if (old || nb) drawLog(c, log);
+  }
 
   /* ── 보내기 · 답 받기 ── */
   async function sendMsg(c, input) {
@@ -543,7 +618,11 @@ export function initTalk(h) {
       `- 처음부터 끝까지 ${name}으로서, ${name}의 말투·성격·가치관·기억으로만 대답한다. AI라는 것, 소설 속 인물이라는 것, 자료를 읽었다는 것은 말하지 않는다.`,
       `- 근거는 아래 ‘${name} 정리’와 ‘원고’다. 원고에 나온 일은 ${name}이 직접 겪었거나 아는 만큼 기억한다.`,
       book.last && !book.all ? `- ${name}은(는) 원고 ‘${book.last}’까지의 일만 안다. 그 뒤의 일은 모른다.` : '',
-      `- 자료에 없는 것을 물으면 ${name}이라면 할 법하게 대답하되, 과거사·가족·비밀 같은 큰 설정을 새로 지어내 못 박지 않는다. 그럴 땐 피하지 말고 "잘 모르겠어", "생각해 본 적 없어"처럼 솔직하게 말한다.`,
+      `- 이미 있었던 일 중 자료에 없는 것(과거사·가족·비밀 같은 큰 설정)은 새로 지어내 못 박지 않는다. 그럴 땐 "잘 모르겠어", "기억 안 나"처럼 솔직하게 말한다.`,
+      // 앞일: 줄거리 요약 말고, 인물로서 예상하고 가정하기
+      `- 앞으로 일어날 일, 누가 어떻게 나올지, 어떻게 될 것 같은지 물으면 지난 줄거리를 되짚지 말고 ${name}으로서 예상을 말한다. 성격상 확신이 없으면 "잘 모르겠어"라고 해도 되지만 거기서 끝내지 않는다. 가능성을 하나 콕 집어 "만약 ~라면 ~할 것 같아"처럼 구체적으로 가정하고, 그때 ${name}의 마음(기대, 걱정, 하고 싶은 말이나 행동)까지 말한다. 이쪽저쪽 가능성을 다 늘어놓지 말고 하나를 고른다.`,
+      `- 앞일에 대한 예상, 바람, 걱정, 가정, 상상은 지어내도 되는 영역이다. ${name}의 성격과 지금 처지에서 나올 법한 생각을 자유롭게 말한다.`,
+      `- 상대도 이미 아는 지난 일을 요약하듯 늘어놓지 않는다. 지난 일은 지금의 생각·감정·계획을 말하는 데 필요한 만큼만 짧게 꺼내고, 대답의 중심은 ${name}의 지금 생각과 감정, 앞으로에 대한 마음에 둔다.`,
       `- ${lenOf(c).rule} 말풍선을 나눠 보내고 싶으면 빈 줄로 나눈다.`,
       '- 마크다운, 이모지, 괄호 속 행동 묘사(지문)는 쓰지 않는다. 말로만 한다.',
       '- 번호, 이름표, 대화 기록 형식(예: "이름:", "answer-1") 같은 것은 쓰지 않는다. 한 번 한 말을 되풀이하지 않는다. 할 말을 마치면 바로 끝낸다.',
@@ -566,9 +645,17 @@ export function initTalk(h) {
     return out;
   }
 
-  async function reply(c) {
+  // 새 인물이 먼저 거는 첫마디: 아직 대화가 없을 때만 (그사이 사용자가 먼저 말했으면 그냥 둠)
+  const OPENER = name => `(대화방이 방금 처음 열렸다. 이 메시지는 상대가 보낸 말이 아니라 상황 안내다. ${name}이(가) 먼저 말을 건다. 상대와는 이미 편한 사이지만 이 대화방에서는 첫 메시지이므로, 인사하면서 자기 이름, 나이나 학년, 하는 일, 요즘 지내는 처지 같은 기본 신상을 ${name}의 말투로 자연스럽게 먼저 꺼낸다. 정리와 원고에 없는 신상은 지어내지 말고 뺀다. 자기소개서처럼 나열하지 말고 메신저 첫 인사처럼 쓴다.)`;
+  async function opener(c) {
+    if (busy.has(c.id) || !chatPrefs.key()) return;
     const chat = await getChat(c);
-    const msgs = history(chat);
+    if (!chat.messages.length) reply(c, { opener: true });
+  }
+  async function reply(c, { opener: first = false } = {}) {
+    const chat = await getChat(c);
+    let msgs = history(chat);
+    if (first) { if (chat.messages.length) return; msgs = [{ role: 'user', content: OPENER(c.title) }]; }
     if (!msgs.length || msgs.at(-1).role !== 'user') return;
     const ctl = new AbortController(), state = { ctl, text: '' };
     busy.set(c.id, state); refresh(c);
@@ -614,22 +701,23 @@ export function initTalk(h) {
   }
 
   async function stream(system, messages, signal, onText, maxTokens = 1200) {
-    const apiError = (status, detail) => new Error(
+    const apiError = (status, detail, after) => Object.assign(new Error(
       status === 401 ? 'API 키가 맞지 않아요. 설정 → 연결 키에서 확인해 주세요.' :
       status === 429 ? '요청이 몰렸어요. 잠시 뒤 다시 받아 주세요.' :
       status === 529 || /overloaded/i.test(detail || '') ? 'Claude 서버가 붐벼요. 잠시 뒤 다시 받아 주세요.' :
       status >= 500 ? `Claude 서버 오류(${status})예요. 잠시 뒤 다시 받아 주세요.` :
       status === 400 && /credit|billing/i.test(detail || '') ? 'API 크레딧이 부족해요.' :
-      `요청이 거절됐어요(${status}). ${detail || ''}`.trim());
+      `요청이 거절됐어요(${status}). ${detail || ''}`.trim()), { status, retry: status === 429 || status >= 500, after }); // retry: 잠시 뒤 다시 하면 될 오류
     let res;
     try {
       res = await fetch(API, { method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-api-key': chatPrefs.key(), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
         body: JSON.stringify({ model: chatPrefs.model(), max_tokens: maxTokens, stream: true, system, messages }) });
-    } catch (e) { if (e.name === 'AbortError') throw e; throw new Error('인터넷 연결이 끊겨 답을 못 받았어요.'); }
-    if (!res.ok) { let d = ''; try { d = (await res.json()).error?.message || ''; } catch {} throw apiError(res.status, d); }
+    } catch (e) { if (e.name === 'AbortError') throw e; throw Object.assign(new Error('인터넷 연결이 끊겨 답을 못 받았어요.'), { retry: true }); }
+    if (!res.ok) { let d = ''; try { d = (await res.json()).error?.message || ''; } catch {} throw apiError(res.status, d, +res.headers.get('retry-after') || 0); }
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '', ended = false, stop = '';
     for (;;) {
-      const { value, done } = await reader.read(); if (done) break;
+      let r; try { r = await reader.read(); } catch (e) { if (e.name === 'AbortError' || signal?.aborted) throw e; throw Object.assign(new Error('답을 받는 중에 연결이 끊겼어요.'), { retry: true }); }
+      const { value, done } = r; if (done) break;
       buf += dec.decode(value, { stream: true });
       let i;
       while ((i = buf.indexOf('\n')) >= 0) {
@@ -642,7 +730,7 @@ export function initTalk(h) {
         if (ev.type === 'message_stop') ended = true;
       }
     }
-    if (!ended) throw new Error('답을 받는 중에 연결이 끊겼어요.');
+    if (!ended) throw Object.assign(new Error('답을 받는 중에 연결이 끊겼어요.'), { retry: true });
     return stop; // 'max_tokens'면 길이 한도에 걸려 잘린 것
   }
 
