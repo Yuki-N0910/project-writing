@@ -3,6 +3,7 @@ import { sync, merge3 } from './sync.js';
 import { drive, redirectUri } from './drive.js';
 import { initChat, chatPrefs, MODELS } from './chat.js';
 import { readScrivener } from './scriv.js';
+import { images, IMG_RE } from './images.js';
 import { EditorView, EditorState, StateField, StateEffect, Decoration, WidgetType, keymap, drawSelection, history, historyKeymap, defaultKeymap, search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches } from './vendor-cm.js';
 
 // 이 앱의 구글 OAuth 클라이언트 ID (공개돼도 되는 값). 기기마다 붙여넣지 않아도 되게 기본값으로 넣어둠.
@@ -561,6 +562,7 @@ function attachMouseControl(view) {
   };
   const down = e => {
     lastPointerMouse = e.pointerType === 'mouse';
+    if (e.target.closest?.('.cm-img')) return; // 메모 속 그림은 눌러서 크게 보기
     if (e.button === 2 || (e.buttons & 2)) { secondaryGuard(e); return; }
     if (!lastPointerMouse || dom.getAttribute('contenteditable') !== 'true') return;
     e.preventDefault(); e.stopPropagation();
@@ -801,6 +803,104 @@ const trtGuard = EditorState.changeFilter.of(tr => {
   });
   return ok;
 });
+// ── 폴더 메모 이미지: '[이미지: 이름 #img_…]' 줄을 그림으로 그림. 붙여 넣기·끌어다 놓기로 넣음
+class ImgWidget extends WidgetType {
+  constructor(id, name) { super(); this.id = id; this.name = name; }
+  eq(o) { return o.id === this.id; }
+  toDOM(view) {
+    const d = el('div', { class: 'cm-img loading', 'data-img': this.id, title: this.name });
+    d._view = view; // 누르면 크게 보기 (아래 문서 전체 감지기에서)
+    const img = el('img', { alt: this.name, draggable: 'false' });
+    d.append(img);
+    images.url(this.id).then(u => { img.src = u; img.onload = () => d.classList.remove('loading'); })
+      .catch(e => { d.classList.remove('loading'); d.classList.add('err'); d.replaceChildren(el('span', { text: `${this.name} · ${e.message || '이미지를 불러오지 못했어요'}` })); });
+    return d;
+  }
+  ignoreEvent() { return true; }
+}
+function imgRanges(doc) {
+  const out = [];
+  for (let i = 1; i <= doc.lines; i++) { const l = doc.line(i); const m = IMG_RE.exec(l.text); if (m) out.push({ line: l, name: m[1], id: m[2] }); }
+  return out;
+}
+const imgDeco = StateField.define({
+  create: st => buildImgDeco(st.doc),
+  update: (d, tr) => tr.docChanged ? buildImgDeco(tr.state.doc) : d,
+  provide: f => [EditorView.decorations.from(f),
+    // 그림 줄은 한 덩어리: 다음 줄 처음에서 지우면 그림 줄이 통째로 빠짐
+    EditorView.atomicRanges.of(v => { const len = v.state.doc.length; return Decoration.set(imgRanges(v.state.doc).map(r => Decoration.mark({}).range(r.line.from, Math.min(len, r.line.to + 1)))); })],
+});
+function buildImgDeco(doc) {
+  const rs = imgRanges(doc);
+  return rs.length ? Decoration.set(rs.map(r => Decoration.replace({ widget: new ImgWidget(r.id, r.name), block: true }).range(r.line.from, r.line.to))) : Decoration.none;
+}
+// 이미지 파일들을 pos가 있는 줄 다음 줄에 넣음 (각자 한 줄)
+async function insertImages(view, files, pos) {
+  const lines = [];
+  for (const f of files) { try { lines.push(await images.add(f)); } catch (e) { console.warn(e); } }
+  if (!lines.length || !view.dom.isConnected) return;
+  const doc = view.state.doc, line = doc.lineAt(Math.min(pos, doc.length));
+  const blank = !line.text.trim() && !findMarks(doc).some(m => m.line.from === line.from);
+  const change = blank ? { from: line.from, to: line.to, insert: lines.join('\n') } : { from: line.to, insert: '\n' + lines.join('\n') };
+  view.dispatch({ changes: change, selection: { anchor: change.from + change.insert.length }, scrollIntoView: true, userEvent: 'image.insert' });
+}
+const imageFiles = list => [...(list || [])].filter(f => f.type?.startsWith('image/'));
+const imgInput = EditorView.domEventHandlers({
+  paste(e, view) { const fs = imageFiles(e.clipboardData?.files); if (!fs.length) return false; e.preventDefault(); insertImages(view, fs, view.state.selection.main.head); return true; },
+  dragover(e) { if ([...(e.dataTransfer?.items || [])].some(i => i.kind === 'file')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; return true; } return false; },
+  drop(e, view) {
+    const fs = imageFiles(e.dataTransfer?.files); if (!fs.length) return false;
+    e.preventDefault(); insertImages(view, fs, view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.selection.main.head); return true;
+  },
+});
+const imageExt = [imgDeco, imgInput];
+// 그림을 눌렀다 같은 자리에서 떼면 크게 보기 (편집기가 누르는 순간 화면을 다시 그려서 click이 안 올 때가 있음)
+{
+  let down = null;
+  document.addEventListener('pointerdown', e => { const d = e.target.closest?.('.cm-img'); down = d && !d.classList.contains('err') ? { id: d.dataset.img, x: e.clientX, y: e.clientY, view: d._view } : null; }, true);
+  document.addEventListener('pointerup', e => {
+    const p = down; down = null; if (!p) return;
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) return;
+    const d = document.elementFromPoint(e.clientX, e.clientY)?.closest('.cm-img');
+    if (d?.dataset.img === p.id) openLightbox(d._view || p.view, p.id);
+  }, true);
+}
+// 크게 보기: 바깥을 누르면 닫힘. '메모에서 빼기'로 그 그림 줄을 지움
+function openLightbox(view, id) {
+  const wrap = el('div', { class: 'lightbox', role: 'dialog', 'aria-label': '이미지 크게 보기' });
+  const img = el('img', { alt: '' });
+  images.url(id).then(u => { img.src = u; });
+  const remove = el('button', { type: 'button', class: 'lb-act', text: '메모에서 빼기' });
+  const close = () => { wrap.classList.add('out'); setTimeout(() => wrap.remove(), 160); };
+  remove.onclick = () => {
+    const r = imgRanges(view.state.doc).find(x => x.id === id);
+    if (r) { const len = view.state.doc.length; view.dispatch({ changes: { from: r.line.from > 0 && r.line.to >= len ? r.line.from - 1 : r.line.from, to: Math.min(len, r.line.to + (r.line.to < len ? 1 : 0)) }, userEvent: 'image.remove' }); }
+    close();
+  };
+  wrap.append(el('div', { class: 'lb-box' }, img, remove));
+  wrap.addEventListener('pointerdown', e => { if (e.target === wrap) close(); });
+  document.body.append(wrap);
+}
+// 오른쪽 탭용 작은 편집기: 글과 작은 그림. 원래 쓰던 입력칸처럼 value·input·blur로 다룸
+function noteMiniEditor(label) {
+  const on = { input: [], blur: [] }; let setting = false;
+  const view = new EditorView({ parent: el('div'), state: EditorState.create({ doc: '', extensions: [
+    EditorView.lineWrapping, history(), keymap.of([...historyKeymap, ...defaultKeymap]), imageExt,
+    EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'false' }),
+    EditorView.editorAttributes.of({ class: 'note-mini' }), // 편집기가 class를 다시 쓰므로 이렇게 붙여야 유지됨
+    EditorView.updateListener.of(u => { if (u.docChanged && !setting) on.input.forEach(f => f()); if (u.focusChanged && !u.view.hasFocus) on.blur.forEach(f => f()); }),
+  ] }) });
+  Object.defineProperty(view.dom, 'value', { get: () => view.state.doc.toString() }); // 다른 곳(테스트 등)에서 글을 읽을 수 있게
+  return {
+    dom: view.dom, view,
+    get value() { return view.state.doc.toString(); },
+    set value(v) { if (v === view.state.doc.toString()) return; setting = true; view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: v } }); setting = false; },
+    get hidden() { return view.dom.hidden; }, set hidden(b) { view.dom.hidden = b; },
+    get hasFocus() { return view.hasFocus; },
+    addEventListener(t, f) { (on[t] ||= []).push(f); },
+    focus() { view.focus(); },
+  };
+}
 function makeCmSeg(node, { treatment = false } = {}) {
   const host = el('div', { class: 'cm-host loading' });
   const seg = { id: node.id, el: host, timer: null, loaded: false, pending: false, single: true, view: null };
@@ -829,7 +929,7 @@ function makeCmSeg(node, { treatment = false } = {}) {
     view.dispatch({ changes: { from, to, insert: q }, selection: { anchor: from + 1 }, scrollIntoView: true, userEvent: 'input.type' });
     return true;
   });
-  const make = doc => EditorState.create({ doc, extensions: [repeatKeys, smartQuotes, treatment ? [trtDeco, trtGuard, trtClick] : [],
+  const make = doc => EditorState.create({ doc, extensions: [repeatKeys, smartQuotes, treatment ? [trtDeco, trtGuard, trtClick, imageExt] : [],
     history(), drawSelection({ cursorBlinkRate: localStorage.getItem('writer.cursorBlink') === 'off' ? 0 : 1200 }), search({ top: true }), keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap]), flashField, EditorView.lineWrapping, cmTheme, listener, cmPhrases,
     EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', writingsuggestions: 'false' }),
   ] });
@@ -967,11 +1067,19 @@ function openEditor() {
     let subs = 0; const count = pid => store.children(pid).forEach(c => { if (c.type === 'folder') { subs++; count(c.id); } }); count(n.id);
     const meta = [`문서 ${fmt(docs.length)}개`, subs ? `하위 폴더 ${fmt(subs)}개` : null, `${fmt(store.folderChars(n.id))}자`].filter(Boolean).join(' · ');
     // + : 메모에 구역 추가 (이름을 넣으면 맨 아래에 '이름' 구분선이 생김, 모든 폴더 공통)
-    const addSec = el('button', { type: 'button', class: 'icon fh-add', title: '메모 구역 추가', 'aria-label': '메모 구역 추가' },
+    const addSec = el('button', { type: 'button', class: 'icon fh-add fh-sec', title: '메모 구역 추가', 'aria-label': '메모 구역 추가' },
       svgEl('<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 4v10M4 9h10"/></svg>'));
     addSec.onclick = () => addNoteSection();
+    // 이미지: 사진 보관함·파일에서 골라 커서가 있던 줄 다음에 넣음 (끌어다 놓기·붙여 넣기도 됨)
+    const addImg = el('button', { type: 'button', class: 'icon fh-add fh-img', title: '이미지 넣기', 'aria-label': '이미지 넣기' },
+      svgEl('<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="13" height="11" rx="2"/><circle cx="6.5" cy="7.5" r="1.3"/><path d="m3 13 3.8-3.6 2.7 2.4 2.2-2 3.3 3.2"/></svg>'));
+    addImg.onclick = () => {
+      const inp = el('input', { type: 'file', accept: 'image/*', multiple: '', hidden: '' });
+      inp.onchange = () => { const v = ui.segs[0]?.view; if (v && inp.files.length) insertImages(v, [...inp.files], v.state.selection.main.head); inp.remove(); };
+      document.body.append(inp); inp.click();
+    };
     const head = el('div', { class: 'folder-head' },
-      el('div', { class: 'fh-title' }, nodeIcon(n), el('span', { text: n.title }), addSec),
+      el('div', { class: 'fh-title' }, nodeIcon(n), el('span', { text: n.title }), addImg, addSec),
       el('div', { class: 'fh-meta', text: meta }));
     // 메모는 처음 쓸 때 만들어짐 (빈 폴더마다 파일이 생기지 않게)
     const note = store.noteOf(n.id);
@@ -1076,7 +1184,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1227,13 +1335,13 @@ var notePanelReg = new Map();
 function ensureNotePanels() {
   for (const x of noteSections()) {
     if (!x.custom || panelEl(x.panel)) continue;
-    const ta = el('textarea', { class: 'note-ta', placeholder: '', spellcheck: 'false', 'aria-label': x.label });
+    const ta = noteMiniEditor(x.label);
     const label = el('span', { class: 'syn-folder' }), empty = el('p', { class: 'syn-empty', hidden: '', text: `폴더 안의 문서를 열면 그 폴더의 ${x.label}이(가) 보여요.` });
     const p = el('section', { class: 'panel', 'data-panel': x.panel },
       el('div', { class: 'chat-head panel-head' },
         el('button', { class: 'chat-fold', type: 'button', 'aria-label': `${x.label} 접기/펴기` }, $('#trt-fold .caret').cloneNode(true), el('span', { text: x.label })),
         label, $('#treatment .panel-more').cloneNode(true)),
-      el('div', { class: 'syn-body' }, ta, empty));
+      el('div', { class: 'syn-body' }, ta.dom, empty));
     $('#panel-store').append(p);
     wireNotePanel(p, 'writer.fold.' + x.panel);
     notePanelReg.set(x.panel, notePanel({ ta, label, empty, part: x.id }));
@@ -1380,12 +1488,14 @@ function notePanel({ ta, label, empty, part, name }) {
   ta.addEventListener('blur', () => save());
   ta.addEventListener('keydown', e => { if (isRepeatChar(e)) { e.preventDefault(); ta.setRangeText(e.key, ta.selectionStart, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input')); } });
   // 다른 곳(다른 기기, 가운데 폴더 메모, 옆 탭)에서 바뀌면 다시 읽음. 고치는 중이면 건너뜀
-  const refresh = () => { if (!pending && document.activeElement !== ta) load(); };
+  const refresh = () => { if (!pending && !(ta.hasFocus ?? document.activeElement === ta)) load(); };
   return { load, save, refresh };
 }
+// 탭의 입력칸을 그림도 보이는 작은 편집기로 바꿔 끼움
+const miniFor = (textarea, label) => { const m = noteMiniEditor(label); textarea.replaceWith(m.dom); m.dom.id = textarea.id; return m; };
 const notePanels = [
-  notePanel({ ta: $('#syn-text'), label: $('#syn-folder'), empty: $('#syn-empty'), part: 'syn' }),
-  notePanel({ ta: $('#trt-text'), label: $('#trt-folder'), empty: $('#trt-empty'), part: 'trt' }),
+  notePanel({ ta: miniFor($('#syn-text'), '시놉시스'), label: $('#syn-folder'), empty: $('#syn-empty'), part: 'syn' }),
+  notePanel({ ta: miniFor($('#trt-text'), '트리트먼트'), label: $('#trt-folder'), empty: $('#trt-empty'), part: 'trt' }),
 ];
 const allNotePanels = () => [...notePanels, ...notePanelReg.values()];
 const synopsis = {
@@ -1458,17 +1568,25 @@ const aiTools = {
       input_schema: { type: 'object', properties: { folder_id: { type: 'string', description: '이 폴더 아래만 보기 (생략하면 전체)' } } } },
     { name: 'read_document', description: '문서 본문을 읽습니다. 폴더나 책의 id를 주면 그 폴더의 메모(작가가 적은 설정·지침)를 읽습니다. 긴 문서는 4만 자씩 나눠 주며 offset으로 이어 읽습니다.',
       input_schema: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string', description: 'id를 모를 때 제목' }, offset: { type: 'integer', description: '이어 읽을 위치(글자)' } } } },
+    { name: 'view_image', description: '폴더 메모에 붙은 이미지를 봅니다. 메모 안에 [이미지: 이름 #img_…] 줄로 표시돼 있어요. id에 img_…를 넣으세요.',
+      input_schema: { type: 'object', properties: { id: { type: 'string', description: 'img_로 시작하는 이미지 id' } }, required: ['id'] } },
     { name: 'search', description: '원고 전체에서 단어나 문장을 찾아, 어느 문서 어디에 있는지 앞뒤 문맥과 함께 보여줍니다. 인물 첫 등장, 설정 확인, 표현 반복 확인에 씁니다.',
       input_schema: { type: 'object', properties: { query: { type: 'string' }, folder_id: { type: 'string', description: '이 폴더 아래에서만 찾기 (생략하면 전체)' } }, required: ['query'] } },
   ],
   label(name, input) {
     if (name === 'list_documents') return '원고 목록 보는 중…';
+    if (name === 'view_image') return '이미지 보는 중…';
     if (name === 'search') return `‘${input.query || ''}’ 찾는 중…`;
     const n = findNode(input || {}); return `‘${n?.title || input?.title || '문서'}’ 읽는 중…`;
   },
   async run(name, input = {}) {
     await flushAll();
     if (name === 'list_documents') return aiOutline(input.folder_id && store.get(input.folder_id) ? input.folder_id : null);
+    if (name === 'view_image') {
+      const id = String(input.id || '').replace(/^#/, '');
+      try { const d = await images.forAI(id); return [{ type: 'text', text: `이미지 "${d.name}"` }, { type: 'image', source: { type: 'base64', media_type: d.media_type, data: d.data } }]; }
+      catch (e) { return `그 이미지를 열지 못했어요: ${e.message}`; }
+    }
     if (name === 'read_document') {
       const n = findNode(input);
       if (!n) return '그 문서를 찾지 못했어요. list_documents로 id를 확인하세요.';
@@ -2428,6 +2546,7 @@ async function start() {
   chat = initChat({ openMenu,
     isRepeatChar, openSettings, tools: aiTools,
     // 질문마다 같이 보내는 것: 지금 문서(본문·위치), 그 문서가 속한 책·폴더의 메모, 원고 전체 목록(제목·글자 수만)
+    // { stable: 잘 안 바뀌는 앞부분(지침·목록·폴더 메모) — 캐시됨, doc: 지금 문서의 커서 주변 }
     async getContext() {
       await flushAll();
       let out = '';
@@ -2437,19 +2556,28 @@ async function start() {
       const n = isGuide(store.get(ui.selected)) ? null : store.get(ui.selected);
       const outline = aiOutline(null, 400);
       out += `\n\n원고 전체 목록 (제목·글자 수·id, 본문은 read_document로 읽기):\n<목록>\n${outline}\n</목록>`;
-      if (!n || n.deleted) return out;
+      if (!n || n.deleted) return { stable: out, doc: '' };
       const chain = []; for (let p = store.get(n.parentId); p; p = store.get(p.parentId)) chain.unshift(p);
       for (const f of [...chain, ...(n.type === 'folder' ? [n] : [])]) {
         const m = store.noteOf(f.id); if (!m) continue;
         const t = await store.getText(m.id); if (t.trim()) out += `\n\n"${f.title}"의 메모 (작가가 적어 둔 작품 지침·설정):\n<메모>\n${t.slice(0, 30000)}\n</메모>`;
       }
       const path = [...chain.map(f => f.title), n.title].join(' > ');
+      let doc;
       if (n.type === 'doc') {
-        let text = ui.segs[0]?.loaded && ui.segs[0].id === n.id ? ui.segs[0].get() : await store.getText(n.id);
-        if (text.length > 120000) text = text.slice(0, 120000) + '\n…(이하 생략, read_document로 이어 읽기)';
-        out += `\n\n지금 작가가 보고 있는 문서: ${path} (id ${n.id})\n<원고>\n${text}\n</원고>`;
-      } else out += `\n\n지금 작가가 보고 있는 것: 폴더 ${path} (id ${n.id}). 안의 문서는 필요할 때 read_document로 읽으세요.`;
-      return out;
+        // 문서 전체 대신 커서 앞뒤만 (길수록 첫 글자가 늦어짐). 나머지는 AI가 read_document로 읽음
+        const seg = ui.segs[0]?.loaded && ui.segs[0].id === n.id ? ui.segs[0] : null;
+        const text = seg ? seg.get() : await store.getText(n.id);
+        const cur = seg?.view ? seg.view.state.selection.main.head : 0, R = 4000;
+        if (text.length <= R * 2.5) doc = `\n\n지금 작가가 보고 있는 문서: ${path} (id ${n.id}, 전체 ${fmt(text.length)}자)\n<원고>\n${text.slice(0, cur)}⟦커서⟧${text.slice(cur)}\n</원고>`;
+        else {
+          let a = Math.max(0, cur - R), b = Math.min(text.length, cur + R);
+          const pa = text.lastIndexOf('\n', a); if (pa > a - 600) a = pa + 1;  // 문단 경계에 맞춤
+          const pb = text.indexOf('\n', b); if (pb > 0 && pb < b + 600) b = pb;
+          doc = `\n\n지금 작가가 보고 있는 문서: ${path} (id ${n.id}, 전체 ${fmt(text.length)}자). 아래는 커서 주변 ${fmt(a)}~${fmt(b)}자만 보여 줘요. 다른 부분이 필요하면 read_document(id, offset)로 읽으세요.\n<원고 일부>\n${text.slice(a, cur)}⟦커서⟧${text.slice(cur, b)}\n</원고 일부>`;
+        }
+      } else doc = `\n\n지금 작가가 보고 있는 것: 폴더 ${path} (id ${n.id}). 안의 문서는 필요할 때 read_document로 읽으세요.`;
+      return { stable: out, doc };
     },
     insertAtCursor(t) {
       const seg = ui.focused || ui.segs[0];

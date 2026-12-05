@@ -94,6 +94,27 @@ export const drive = {
     return (await this.req(url, { method: id ? 'PATCH' : 'POST', body, headers: { 'Content-Type': `multipart/related; boundary=${BOUNDARY}` } })).json();
   },
 
+  // 폴더 메모 이미지: 프로젝트 폴더 안 '이미지' 폴더에 따로 (원고 목록에는 안 섞임)
+  async ensureImageFolder(rootId) {
+    const f = await this.findRole('images');
+    if (f) return f.id;
+    return (await (await this.req(`${API}/files?fields=${FIELDS}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '이미지', mimeType: FOLDER, appProperties: { writerRole: 'images' }, parents: [rootId] }),
+    })).json()).id;
+  },
+  async findImage(imageId) {
+    const q = encodeURIComponent(`appProperties has { key='imageId' and value='${imageId}' } and trashed=false`);
+    const r = await (await this.req(`${API}/files?q=${q}&fields=files(${FIELDS})&spaces=drive`)).json();
+    return r.files?.[0] || null;
+  },
+  async downloadBlob(id) { return (await this.req(`${API}/files/${id}?alt=media`)).blob(); },
+  async uploadBlob({ name, parent, props, blob }) {
+    const meta = { name, parents: [parent], appProperties: props, mimeType: blob.type };
+    const body = new Blob([`--${BOUNDARY}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${BOUNDARY}\r\nContent-Type: ${blob.type}\r\n\r\n`, blob, `\r\n--${BOUNDARY}--`]);
+    return (await this.req(`${UPLOAD}/files?uploadType=multipart&fields=${FIELDS}`, { method: 'POST', body, headers: { 'Content-Type': `multipart/related; boundary=${BOUNDARY}` } })).json();
+  },
+
   // 내 드라이브 / Writing Something / 프로젝트 폴더
   // 새 기기에서 로그인하면 이 구조를 찾아서 그대로 띄우고, 없을 때만 새로 만든다.
   async ensureRoot() {

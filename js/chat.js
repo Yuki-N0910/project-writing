@@ -319,7 +319,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
           'anthropic-dangerous-direct-browser-access': 'true',
         },
         body: JSON.stringify({ model: chatPrefs.model(), max_tokens: 8000, stream: true,
-          system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }], messages: msgs,
+          system, messages: msgs,
           tools: tools?.defs || undefined,
           // 마지막 차례엔 도구를 못 쓰게 해서 반드시 글로 답하게 함
           tool_choice: tools?.defs && final ? { type: 'none' } : undefined }),
@@ -388,19 +388,23 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     const ctx = await getContext();
     const system = '당신은 한국어로 소설을 쓰는 작가를 돕는 편집자입니다. 짧고 구체적으로 답하고, 고쳐 쓴 문장을 줄 때는 설명 없이 문장만 따로 주세요.\n' +
       '작가의 원고 전체에 접근할 수 있습니다. 다른 화나 설정이 필요하면 "보이지 않는다"고 하지 말고 도구(list_documents, read_document, search)로 직접 찾아 읽으세요.\n' +
-      '도구를 쓰기 전에는 먼저 무엇을 확인할지 한 문장으로 말하세요 (예: "3화와 설정집을 확인하고 답할게요."). 도구는 꼭 필요한 만큼만, 많아도 네 번 안에서 쓰고, 마지막에는 반드시 글로 답하세요.' +
-      (ctx || '');
+      '도구를 쓰기 전에는 먼저 무엇을 확인할지 한 문장으로 말하세요 (예: "3화와 설정집을 확인하고 답할게요."). 도구는 꼭 필요한 만큼만, 많아도 네 번 안에서 쓰고, 마지막에는 반드시 글로 답하세요.\n' +
+      '메모 속 [이미지: 이름 #img_…] 줄은 작가가 붙인 그림이에요. 내용이 필요하면 view_image로 보세요. 원고 속 ⟦커서⟧는 작가의 커서 위치예요.';
+    // 캐시는 앞에서부터 같은 만큼만 재사용됨: 잘 안 바뀌는 것(지침·목록·폴더 메모)을 앞에, 자주 바뀌는 지금 문서를 뒤에
+    const c = typeof ctx === 'string' ? { stable: ctx, doc: '' } : (ctx || {});
+    const systemBlocks = [{ type: 'text', text: system + (c.stable || ''), cache_control: { type: 'ephemeral' } }];
+    if (c.doc) systemBlocks.push({ type: 'text', text: c.doc, cache_control: { type: 'ephemeral' } });
     let firstMs = 0; // 답이 시작되기까지 걸린 시간 (첫 글자가 온 때)
     const state = { text: '', onText: () => { if (!firstMs) firstMs = Date.now() - started; if (!streaming) { streaming = true; showStatus(); } } };
     const msgs = history.slice(-20).map(m => ({ role: m.role, content: m.content }));
     const MAX_ROUNDS = 6;
     // 서버가 붐비거나 잠깐 끊기면 한 번 더 시도
     const call = async final => {
-      try { return await callOnce(system, msgs, out, state, { final }); }
+      try { return await callOnce(systemBlocks, msgs, out, state, { final }); }
       catch (e) {
         if (!e.retry || e.name === 'AbortError') throw e;
         setPhase('잠깐 끊겨서 다시 시도하는 중'); await new Promise(r => setTimeout(r, 2500));
-        return await callOnce(system, msgs, out, state, { final });
+        return await callOnce(systemBlocks, msgs, out, state, { final });
       }
     };
     let note = '', answered = false;
@@ -418,7 +422,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
         for (const u of uses) {
           setPhase(tools.label(u.name, u.input).replace(/…$/, ''));
           let r; try { r = await tools.run(u.name, u.input); } catch (e) { r = '오류: ' + e.message; }
-          results.push({ type: 'tool_result', tool_use_id: u.id, content: String(r) });
+          results.push({ type: 'tool_result', tool_use_id: u.id, content: Array.isArray(r) ? r : String(r) }); // 이미지 보기는 그림이 함께 감
         }
         msgs.push({ role: 'user', content: results });
         if (state.text && !/\n$/.test(state.text)) { state.text += '\n\n'; }

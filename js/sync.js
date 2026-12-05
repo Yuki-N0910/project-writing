@@ -1,3 +1,4 @@
+import { images } from './images.js';
 // 기기 저장소 <-> 원격(드라이브) 동기화.
 // 원칙: 어떤 경우에도 한쪽 내용을 조용히 버리지 않는다. 충돌하면 양쪽을 다 남긴다.
 import { store, uid, countChars, deviceName } from './store.js';
@@ -373,6 +374,7 @@ export const sync = {
         await syncIcon(rootId);
         await syncSettings(rootId);
         await syncChats(rootId);
+        try { await images.upload(rootId); } catch (e) { console.warn('이미지 올리기 실패', e); } // 폴더 메모 이미지
         await pull(rootId);
         await push(rootId);
         setStatus('synced', new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }));

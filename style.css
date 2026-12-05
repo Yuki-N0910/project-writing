@@ -700,3 +700,28 @@ body.edge-left .side-float:not(.right), body.edge-right .side-float.right { disp
 .modal-desc { margin: -4px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--muted); }
 .syn-body .note-ta { flex: 1; min-height: 0; width: 100%; border: 0; outline: 0; resize: none; background: transparent; color: var(--text);
   font: inherit; font-size: 14px; line-height: 1.75; padding: 6px 16px 16px; }
+
+/* 1.4.0: 폴더 메모 이미지 */
+.fh-img { margin-left: auto; }
+.fh-img + .fh-add { margin-left: 0; }
+.cm-img { margin: 6px 0 10px; border-radius: 10px; overflow: hidden; line-height: 0; cursor: zoom-in; max-width: 100%; width: fit-content;
+  background: color-mix(in srgb, var(--text) 5%, transparent); box-shadow: 0 0 0 1px var(--line); }
+.cm-img img { display: block; max-width: 100%; max-height: 420px; object-fit: contain; }
+.cm-img.loading { min-height: 120px; min-width: 160px; }
+.cm-img.err { line-height: 1.5; padding: 10px 12px; font-size: 13px; color: var(--muted); cursor: default; }
+/* 탭 안 작은 편집기: 그림은 작게 */
+.syn-body .note-mini { flex: 1; min-height: 0; }
+.syn-body .note-mini .cm-scroller { padding: 6px 16px 16px; font: inherit; font-size: 14px; line-height: 1.75; }
+.syn-body .note-mini .cm-content { padding: 0; caret-color: var(--text); }
+.syn-body .note-mini.cm-focused { outline: 0; }
+.syn-body .note-mini .cm-img { margin: 4px 0 6px; border-radius: 8px; }
+.syn-body .note-mini .cm-img img { max-height: 120px; }
+.syn-body .note-mini .cm-img.loading { min-height: 60px; min-width: 80px; }
+/* 크게 보기 */
+.lightbox { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--bg) 70%, transparent);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); animation: sheet-in 180ms ease-out; }
+.lightbox.out { opacity: 0; transition: opacity 150ms ease-in; }
+.lb-box { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 100%; max-height: 100%; animation: sheet-card 220ms cubic-bezier(.32,.72,0,1); }
+.lb-box img { max-width: min(92vw, 1400px); max-height: calc(88dvh - 60px); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.18); background: var(--bg); }
+.lb-act { min-height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--side); color: var(--text); font-size: 14px; }
+.syn-body .note-mini .cm-scroller, .syn-body .note-mini .cm-content { font-family: inherit; }

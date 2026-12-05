@@ -1,6 +1,6 @@
 // IndexedDB 래퍼: 모든 원고는 먼저 기기에 저장된다 (로컬 우선)
 const DB_NAME = 'writer';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // 2: 폴더 메모 이미지
 let dbp = null;
 
 function open() {
@@ -12,6 +12,7 @@ function open() {
       if (!db.objectStoreNames.contains('nodes')) db.createObjectStore('nodes', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('content')) db.createObjectStore('content', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
+      if (!db.objectStoreNames.contains('images')) db.createObjectStore('images', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -44,6 +45,10 @@ export const db = {
   putContent: (id, text) => tx('content', 'readwrite', s => { s.put({ id, text }); }),
   deleteContent: id => tx('content', 'readwrite', s => { s.delete(id); }),
   allContent: () => tx('content', 'readonly', s => reqP(s.getAll())),
+  // 폴더 메모 이미지 (원본 대신 줄인 사본 Blob)
+  getImage: id => tx('images', 'readonly', s => reqP(s.get(id))),
+  putImage: img => tx('images', 'readwrite', s => { s.put(img); }),
+  allImages: () => tx('images', 'readonly', s => reqP(s.getAll())),
   getMeta: key => tx('meta', 'readonly', s => reqP(s.get(key))),
   setMeta: (key, val) => tx('meta', 'readwrite', s => { s.put(val, key); }),
   // 노드와 본문을 한 트랜잭션으로 저장 (중간에 꺼져도 반쪽 저장이 안 생김)
