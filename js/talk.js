@@ -819,11 +819,15 @@ export function initTalk(h) {
         await store.save(c, { silent: true });
         targets.push({ c, p, mode: 'new' });
       }
-      // 이미 있는 인물: 이번에 새로 읽은 회차에서 나온 사실만 Who is에 보탬 (참고 원고 끝이 '끝까지'인 인물만)
-      if (more) for (const c of people(w)) {
-        if (targets.some(t => t.c === c) || c.rto) continue;
+      // 이미 있는 인물
+      //  - Who is가 비어 있으면: 언제나 채움 (분석에서 찾았으면 그 메모로, 못 찾았으면 그 이름으로 원고를 따로 읽어서)
+      //  - 차 있으면: 이번에 새로 읽은 회차에서 나온 사실만 보탬 (참고 원고 끝이 '끝까지'인 인물만)
+      const scanLater = [];
+      for (const c of people(w)) {
+        if (targets.some(t => t.c === c)) continue;
         const p = r.people.find(p => p.names.has(c.title) || p.call === c.title);
-        if (p && personNotes(p, freshTitles).replace(/^# 관계\n.*/s, '').trim()) targets.push({ c, p, mode: 'merge' });
+        if (!(await store.getText(c.id)).trim()) { if (p) targets.push({ c, p, mode: 'fill' }); else scanLater.push(c); continue; }
+        if (more && !c.rto && p && personNotes(p, freshTitles).replace(/^# 관계\n.*/s, '').trim()) targets.push({ c, p, mode: 'merge' });
       }
       state.total = targets.length + 1; redrawAna(w); if (!room) renderList();
       state.phaseStart = Date.now(); state.par = WRITE_PAR;
@@ -841,7 +845,7 @@ export function initTalk(h) {
           if (who?.id === plot.id) { who.ed.value = text; }
         } else try {
           const now = (await store.getText(t.c.id)).trim();
-          const notes = t.mode === 'new' ? newNotes(t.p) : personNotes(t.p, freshTitles);
+          const notes = t.mode === 'merge' ? personNotes(t.p, freshTitles) : newNotes(t.p); // 새 인물·빈 Who is는 모든 메모로
           const early = !now && pre.has(t.p) ? await pre.get(t.p).catch(() => null) : null; // 미리 정리한 것 (실패했으면 다시)
           const text = early || (now
             ? cleanSummary(await r.ask1(MERGE(t.c.title), `# 지금 정리\n${now}\n\n# 새 회차에서 모은 내용\n${notes}`, 6000), t.c.title)
@@ -853,6 +857,7 @@ export function initTalk(h) {
         state.dWrites.push(Date.now() - t0); state.phaseNew++; state.done++; redrawAna(w);
       });
       keepSpeeds(state);
+      for (const c of scanLater) scanBook(c); // 분석에서 못 찾은 빈 인물: 그 이름으로 원고를 따로 읽어 정리 (Who is 위에 진행이 보임)
       if (failedPeople.length) anaWarn.set(w, `정리하지 못한 인물: ${failedPeople.join(', ')}. 그 인물 대화방의 Who is에서 ‘원고에서 정리하기’로 다시 할 수 있어요.`);
       sync.soon(1000);
       h.placeProfile?.(); // 처음 분석이 끝나면 Character Profile 탭이 생김
