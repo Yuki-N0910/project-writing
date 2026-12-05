@@ -3,9 +3,9 @@
 //  - 묶음마다 Claude가 쓴 메모를 읽어 등장·인물 사실·관계·줄거리로 나눔
 //  - 묶음들의 메모를 합쳐 같은 인물(다른 이름 포함)을 하나로 묶고, 중요도 점수를 매김
 
-export const GROUP_CHARS = 60000;
+export const GROUP_CHARS = 30000; // 1.13.0: 60k → 30k (묶음이 작을수록 메모가 짧아 빨리 끝나고, 여러 개를 동시에 읽음)
 
-// 묶음: [{ sig, docs:[{id,title}], text }]. sig는 '문서id:글자수'를 이은 것 (한 문서가 길면 ':조각번호'까지)
+// 묶음: [{ sig, docs:[{id,title}], text }]. sig는 '문서id:글자수'를 이은 것 (한 문서가 길면 ':조각번호/조각 수'까지)
 export function groupDocs(docs, getText, limit = GROUP_CHARS) {
   const groups = []; let cur = null;
   const close = () => { if (cur && cur.text.trim()) groups.push(cur); cur = null; };
@@ -14,9 +14,10 @@ export function groupDocs(docs, getText, limit = GROUP_CHARS) {
     const piece = `## ${d.title}\n${body}\n\n`;
     if (piece.length > limit) { // 한 회차가 너무 길면 그 회차만 여러 묶음으로
       close();
+      const n = Math.ceil(piece.length / limit);
       for (let i = 0, k = 0; i < piece.length; i += limit, k++) {
         const part = (i ? `## ${d.title} (이어서)\n` : '') + piece.slice(i, i + limit);
-        groups.push({ sig: `${d.id}:${body.length}:${k}`, docs: [{ id: d.id, title: d.title }], text: part });
+        groups.push({ sig: `${d.id}:${body.length}:${k}/${n}`, docs: [{ id: d.id, title: d.title }], text: part });
       }
       continue;
     }
@@ -187,4 +188,30 @@ export function reasonOf(p, N) {
   if (p.talk >= Math.max(2, p.direct / 2)) bits.push('대사 많음');
   if (p.tie && bits.length < 3) bits.push(`${jo(p.tie.call, '과', '와')} 자주 엮임`);
   return bits.join(' · ');
+}
+
+// 회차 단위로 이미 읽었는지: 회차(지금 글자 수)가 담긴 메모 묶음이 있고, 그 묶음의 회차가 모두 범위 안이면 읽은 것.
+//  긴 회차는 조각(k/n)이 모두 있어야. 묶음 크기가 바뀌어도 읽은 회차는 다시 읽지 않음.
+//  docs: 범위 문서 [{id,title}] (순서대로), lens: 문서id → 지금 글자 수
+//  돌려줌: { parts: [{ sig, docs:[{id,title}], text }] (원고 순서), missing: [문서] }
+export function coverage(memo, docs, lens) {
+  const inRange = new Map(docs.map((d, i) => [d.id, i]));
+  const entries = Object.entries(memo.groups || {}).filter(([, v]) => v && v.text != null).sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
+  const parse = sig => sig.split(',').map(x => { const [id, len, kn] = x.split(':'); const [k, n] = (kn || '').split('/'); return { id, len, k, n: Number(n) || 0 }; });
+  const used = new Map(), missing = [];
+  for (const d of docs) {
+    const L = String(lens.get(d.id));
+    const ok = ([sig]) => parse(sig).every(p => inRange.has(p.id) && String(lens.get(p.id)) === p.len);
+    const whole = entries.find(e => ok(e) && parse(e[0]).some(p => p.id === d.id && p.len === L && !p.k));
+    if (whole) { used.set(whole[0], whole[1]); continue; }
+    const pieces = entries.filter(e => ok(e) && parse(e[0]).some(p => p.id === d.id && p.len === L && p.k));
+    const n = pieces.length ? parse(pieces[0][0]).find(p => p.id === d.id).n : 0;
+    const ks = new Set(pieces.map(e => parse(e[0]).find(p => p.id === d.id).k));
+    if (n && ks.size >= n) { for (const e of pieces) used.set(e[0], e[1]); continue; }
+    missing.push(d);
+  }
+  const first = sig => Math.min(...parse(sig).map(p => inRange.get(p.id)));
+  const parts = [...used].sort((a, b) => first(a[0]) - first(b[0]) || a[0].localeCompare(b[0]))
+    .map(([sig, v]) => ({ sig, docs: [...new Set(parse(sig).map(p => p.id))].map(id => docs[inRange.get(id)]), text: v.text }));
+  return { parts, missing };
 }

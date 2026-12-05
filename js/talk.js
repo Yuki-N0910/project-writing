@@ -8,7 +8,7 @@ import { store } from './store.js';
 import { sync } from './sync.js';
 import { chatPrefs } from './chat.js';
 import { parseChat, serializeChat, msgId } from './talkdata.js';
-import { jo, groupDocs, parseMemo, serializeMemo, parseExtract, collectPeople, reasonOf } from './talkbook.js';
+import { jo, groupDocs, parseMemo, serializeMemo, parseExtract, collectPeople, reasonOf, coverage } from './talkbook.js';
 
 const API = 'https://api.anthropic.com/v1/messages';
 const KEEP_RECENT = 40;      // 원문 그대로 보내는 최근 메시지 수
@@ -327,6 +327,9 @@ export function initTalk(h) {
           segButtons(GENDERS, c.gender || 'he', async v => { c.gender = v; await store.save(c, { silent: true }); sync.soon(1500); const chip = body.querySelectorAll('.talk-chip')[1]; if (chip) chip.textContent = whoLabel(v); })),
         el('div', { class: 'talk-set-row' }, el('span', { class: 'talk-range-lbl', text: '답 길이' }),
           segButtons(Object.entries(LENGTHS).map(([k, v]) => [k, v.label]), c.len || 'normal', async v => { c.len = v; await store.save(c, { silent: true }); sync.soon(1500); })),
+        // 대화 모델: 설정대로(설정 → AI의 모델) 또는 이 인물만 따로 (중요한 인물은 Opus 등)
+        el('div', { class: 'talk-set-row' }, el('span', { class: 'talk-range-lbl', text: '모델' }),
+          segButtons([['', '설정대로'], ['claude-sonnet-5-5', 'Sonnet'], ['claude-opus-5-5', 'Opus'], ['claude-haiku-5-5', 'Haiku']], c.model || '', async v => { c.model = v; await store.save(c, { silent: true }); sync.soon(1500); })),
         el('div', { class: 'talk-set-row' }, el('span', { class: 'talk-range-lbl', text: '참고 원고' }), ...pick.row),
         pick.list,
         el('p', { class: 'talk-set-desc', text: '이 범위의 원고를 읽고, 그 안에서 일어난 일만 아는 인물로 대답해요.' }),
@@ -415,7 +418,10 @@ export function initTalk(h) {
   /* ── 원고에서 인물 정리: 범위 원고를 끝까지 읽고 Who is에 외모·성격·말투·관계 ──
      원고가 길면 나눠 읽어 사실을 모은 뒤 합침. 정리 칸이 비어 있을 때만 채움 (다시 정리는 바꿈) */
   const SCAN_CHUNK = 60000; // 조각이 작을수록 한 번에 뽑는 양이 줄어 길이 한도에 덜 걸리고 빨리 끝남 (1.9.4: 120k → 60k)
-  const SCAN_PAR = 3;       // 조각을 동시에 몇 개까지 읽을지
+  const SCAN_PAR = 3;       // 인물 한 명 정리: 조각을 동시에 몇 개까지 읽을지
+  const READ_PAR = 8;       // 원고에서 인물 찾기: 묶음을 동시에 몇 개까지 읽을지 (분당 입력 한도는 넉넉함)
+  const WRITE_PAR = 9;      // 줄거리 + 인물 8명 정리를 한 번에
+  const ANA_MODEL = 'claude-sonnet-5-5'; // 원고 읽기·정리는 설정의 대화 모델과 상관없이 Sonnet (Opus는 느리고 비쌈)
   const rangeDocs = async c => pickedDocs(c);
   // 중간에 끊겨도 이어서: 조각마다 모은 내용을 기기에 남겨 둠 (원고가 바뀌었으면 처음부터). notes[k]가 null이면 아직 안 읽은 조각
   const scanKey = id => 'writer.talkScan.' + id;
@@ -453,7 +459,7 @@ export function initTalk(h) {
     const sp = speeds(), dr = avg(st.dReads) || sp.read, dw = avg(st.dWrites) || sp.write, now = Date.now();
     const rest = Math.max(0, st.total - st.done);
     // 이번 단계에서 하나라도 끝났으면 실제 처리 속도(동시에 읽는 것 포함)로, 아니면 한 번에 셋씩 × 하나 걸리는 시간
-    const phaseLeft = (d) => (st.phaseNew ? rest * (now - st.phaseStart) / st.phaseNew : Math.max(Math.ceil(rest / SCAN_PAR) * d - (now - st.phaseStart), d * 0.2));
+    const phaseLeft = (d) => (st.phaseNew ? rest * (now - st.phaseStart) / st.phaseNew : Math.max(Math.ceil(rest / (st.par || SCAN_PAR)) * d - (now - st.phaseStart), d * 0.2));
     if (st.phase === 'read') return phaseLeft(dr) + st.after * dw;
     return phaseLeft(dw);
   }
@@ -464,7 +470,7 @@ export function initTalk(h) {
     const id = setInterval(() => { const t = textOf(); if (!t) return clearInterval(id); document.querySelectorAll(`[data-live="${key}"]`).forEach(e => { if (e.textContent !== t) e.textContent = t; }); }, 1000); // 끝났으면 스스로 멈춤
     return () => clearInterval(id);
   }
-  function asker(state, redraw, tick) {
+  function asker(state, redraw, tick, model) {
     const ctl = state.ctl;
     const retrying = async run => {
       for (let n = 0; ; n++) {
@@ -483,7 +489,7 @@ export function initTalk(h) {
         const msgs = [{ role: 'user', content: [{ type: 'text', text: user, cache_control: { type: 'ephemeral' } }] }];
         if (out) msgs.push({ role: 'assistant', content: out.trimEnd() }, { role: 'user', content: CONTINUE });
         let part = '';
-        const stop = await retrying(() => { state.got -= part.length; part = ''; return stream([{ type: 'text', text: system }], msgs, ctl.signal, t => { part += t; state.got += t.length; tick(); }, tokens); });
+        const stop = await retrying(() => { state.got -= part.length; part = ''; return stream([{ type: 'text', text: system }], msgs, ctl.signal, t => { part += t; state.got += t.length; tick(); }, tokens, model); });
         if (stop === 'refusal') throw new Error('Claude가 이 원고로는 정리를 거절했어요.');
         if (!out) { out = part; } else { const joined = joinCont(out, part); if (joined.length <= out.trimEnd().length) break; out = joined; } // 새로 이어진 게 없으면 그만
         if (stop !== 'max_tokens') break;
@@ -527,7 +533,7 @@ export function initTalk(h) {
     const keep = () => localStorage.setItem(scanKey(c.id), JSON.stringify(saved));
     keep();
     const release = keepAwake();
-    const { ask1 } = asker(state, () => redrawScan(c), tick);
+    const { ask1 } = asker(state, () => redrawScan(c), tick, ANA_MODEL);
     try {
       // 1단계: 조각을 나눠(동시에 몇 개씩) 읽으며 이 인물에 대한 사실 모으기
       const todo = saved.notes.map((n, k) => (n == null ? k : -1)).filter(k => k >= 0);
@@ -626,17 +632,13 @@ export function initTalk(h) {
     if (i0 > i1) [i0, i1] = [i1, i0];
     return docs.slice(i0, i1 + 1);
   }
-  async function groupsIn(w, range) {
-    const docs = docsIn(w, range), texts = new Map();
-    for (const d of docs) texts.set(d.id, await store.getText(d.id));
-    return { docs, groups: groupDocs(docs, id => texts.get(id)) };
-  }
+  async function textsOf(docs) { const texts = new Map(); for (const d of docs) texts.set(d.id, await store.getText(d.id)); return texts; }
+  const lensOf = texts => new Map([...texts].map(([id, t]) => [id, (t || '').length]));
   // 아직 안 읽었거나 바뀐 회차 수 (줄거리 범위 시작 ~ 지금 마지막 회차)
   async function newEpisodes(w) {
     const p = plotOf(w); if (!p) return 0;
-    const memo = await getMemo(w), { docs, groups } = await groupsIn(w, { rfrom: p.rfrom, rto: null });
-    const seen = coveredOf(memo);
-    return docs.filter(d => !seen.has(d.id + ':' + docLen(groups, d.id))).length;
+    const docs = docsIn(w, { rfrom: p.rfrom, rto: null }), texts = await textsOf(docs);
+    return coverage(await getMemo(w), docs.filter(d => (texts.get(d.id) || '').trim()), lensOf(texts)).missing.length;
   }
   const ANALYZE = () => [
     '소설 원고 일부를 읽고, 나중에 작품 전체 인물 정리와 줄거리를 만들 메모를 쓴다. 원고에 근거한 것만 쓰고 지어내지 않는다.',
@@ -677,12 +679,11 @@ export function initTalk(h) {
     return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
   // 메모에 이미 읽힌 회차 ('문서id:글자수')
-  const coveredOf = memo => new Set(Object.keys(memo.groups).flatMap(sig => sig.split(',').map(x => x.split(':').slice(0, 2).join(':'))));
-  const docLen = (groups, id) => { for (const g of groups) for (const part of g.sig.split(',')) { const [i, len] = part.split(':'); if (i === id) return len; } return ''; };
   // 인물 메모: only(회차 제목 Set)가 있으면 그 회차 표시가 붙은 줄만 (이어서 분석 때 새 회차 사실만)
   const tagged = (line, only) => { const m = line.match(/\[([^\]\n]{1,30})\]\s*$/); return !m || only.has(m[1].trim()); };
   // [인물] 메모가 없는 인물은 등장 기록(회차·비중·대사)으로라도 정리할 거리를 줌
   const appearNotes = p => [...p.eps].map(([ep, s]) => `- ${ep}: ${s.role}${s.lines && s.lines !== '없음' ? `, 대사 ${s.lines}` : ''}${s.pov ? ', 시점 인물' : ''}`).join('\n');
+  const newNotes = p => { const n = personNotes(p, null); return n.trim() ? n : `# 이름\n${[...p.names].join(', ')}\n\n# 등장\n${appearNotes(p)}`; };
   const personNotes = (p, only) => [
     ...p.notes.map(n => ({ where: n.where, lines: only ? n.lines.filter(l => tagged(l, only)) : n.lines })).filter(n => n.lines.length && (!only || n.where.some(t => only.has(t))))
       .map(n => `# ${n.where.join(', ')}\n${n.lines.join('\n')}`),
@@ -691,39 +692,47 @@ export function initTalk(h) {
 
   // 1단계: 읽기 (안 읽은 묶음만). 돌려줌: { docs, parts, people } 또는 null(실패·취소)
   async function readBook(w, range) {
-    const { docs, groups } = await groupsIn(w, range);
-    if (!groups.length) { anaErr.set(w, docs.length ? '범위의 원고에 아직 내용이 없어요.' : '범위에 문서가 없어요. 작품 폴더 바로 안의 문서만 읽어요.'); return null; }
+    const docs = docsIn(w, range), texts = await textsOf(docs), lens = lensOf(texts);
+    const full = docs.filter(d => (texts.get(d.id) || '').trim());
+    if (!full.length) { anaErr.set(w, docs.length ? '범위의 원고에 아직 내용이 없어요.' : '범위에 문서가 없어요. 작품 폴더 바로 안의 문서만 읽어요.'); return null; }
     const memo = await getMemo(w);
-    // 고쳐 쓴 회차의 옛 메모는 버림 (같은 문서인데 글자 수가 다르면)
-    const now = new Map(); for (const g of groups) for (const part of g.sig.split(',')) { const [id, len] = part.split(':'); now.set(id, len); }
-    for (const [sig, v] of Object.entries(memo.groups)) if (sig.split(',').some(part => { const [id, len] = part.split(':'); return now.has(id) && now.get(id) !== len; }) || !(v.docs || []).every(id => store.get(id) && !store.get(id).deleted)) delete memo.groups[sig];
-    const before = coveredOf(memo);
-    const freshDocs = new Set(docs.filter(d => !before.has(d.id + ':' + docLen(groups, d.id))).map(d => d.title)); // 이번에 처음 읽는(또는 고쳐 쓴) 회차
-    const todo = groups.filter(g => !memo.groups[g.sig]?.text);
+    // 고쳐 쓴 회차·지운 회차의 옛 메모는 버림
+    const allLens = lensOf(await textsOf(workDocs(w)));
+    for (const sig of Object.keys(memo.groups)) if (sig.split(',').some(x => { const [id, len] = x.split(':'); const n = store.get(id); return !n || n.deleted || (allLens.has(id) && String(allLens.get(id)) !== len); })) delete memo.groups[sig];
+    // 회차 단위로: 이미 읽은 회차는 그대로 쓰고, 안 읽은(또는 고쳐 쓴) 회차만 3만 자 묶음으로 나눠 읽음
+    const cov = coverage(memo, full, lens);
+    const freshDocs = new Set(cov.missing.map(d => d.title)); // 이번에 처음 읽는(또는 고쳐 쓴) 회차
+    const todo = groupDocs(cov.missing, id => texts.get(id));
     const ctl = new AbortController();
-    const state = { phase: 'read', done: groups.length - todo.length, total: groups.length, got: 0, retry: '', ctl, ...timing({ after: 3 }) }; // 읽은 뒤 정리는 보통 셋씩 세 번 (인물 8명 + 줄거리)
+    const state = { phase: 'read', done: 0, total: todo.length, got: 0, retry: '', ctl, par: READ_PAR, ...timing({ after: 1 }) }; // 읽은 뒤 정리는 보통 한 번에 (인물 8명 + 줄거리를 동시에)
     state.stopTick = ticker('ana:' + w, () => ana.get(w) === state && anaLine(state));
     ana.set(w, state);
     let tickT = 0; const tick = () => { if (!tickT) tickT = setTimeout(() => { tickT = 0; if (ana.get(w) === state) redrawAna(w); }, 400); };
     redrawAna(w);
-    const { ask1, pool } = asker(state, () => redrawAna(w), tick);
-    await pool(todo, SCAN_PAR, async g => {
+    const { ask1, pool } = asker(state, () => redrawAna(w), tick, ANA_MODEL);
+    await pool(todo, READ_PAR, async g => {
       const t0 = Date.now(), text = await ask1(ANALYZE(), g.text, 8000);
       state.dReads.push(Date.now() - t0); state.phaseNew++;
       if (ctl.signal.aborted) return;
       memo.groups[g.sig] = { at: Date.now(), docs: g.docs.map(d => d.id), text };
       await putMemo(w, memo); state.done++; tick();
     });
-    const parts = groups.map(g => ({ docs: g.docs, sig: g.sig, parsed: parseExtract(memo.groups[g.sig].text, g.docs) }));
-    return { docs, parts, people: collectPeople(parts, docs.map(d => d.title)), freshDocs, state, ask1, pool };
+    const parts = coverage(memo, full, lens).parts.map(x => ({ docs: x.docs, sig: x.sig, parsed: parseExtract(x.text, x.docs) }));
+    return { docs: full, parts, people: collectPeople(parts, full.map(d => d.title)), freshDocs, state, ask1, pool };
   }
 
   // 추천 목록: 상위 8명 체크 (이미 있는 인물도 8명에 셈). 돌려줌: 고른 인물 배열 또는 undefined(바깥을 눌러 닫음)
-  function pickPeople(w, found, N, { freshOnly = null } = {}) {
-    const existing = found.map(p => people(w).find(c => p.names.has(c.title) || c.title === p.call) || null);
-    const shown = found.slice(0, 16);
+  const existingOf = (w, found) => found.map(p => people(w).find(c => p.names.has(c.title) || c.title === p.call) || null);
+  function defaultPicks(w, found, freshOnly) {
+    const existing = existingOf(w, found), shown = found.slice(0, 16);
     const picked = new Set(shown.map((p, i) => (i < 8 && !p.mentionOnly && !existing[i] ? i : -1)).filter(i => i >= 0));
     if (freshOnly) for (const i of [...picked]) if (!freshOnly(shown[i])) picked.delete(i); // 이어서: 새로 등장한 인물만 미리 체크
+    return picked;
+  }
+  function pickPeople(w, found, N, { freshOnly = null } = {}) {
+    const existing = existingOf(w, found);
+    const shown = found.slice(0, 16);
+    const picked = defaultPicks(w, found, freshOnly);
     return modal(done => {
       const count = el('span', { class: 'talk-find-count' });
       const ok = el('button', { type: 'button', class: 'inline-ok talk-find-ok', onclick: () => done(shown.filter((_, i) => picked.has(i))) });
@@ -775,6 +784,12 @@ export function initTalk(h) {
       plotText.catch(() => {});
       const fresh = more ? p => !people(w).some(c => p.names.has(c.title)) && [...p.eps.keys()].every(t => freshTitles.has(t)) : null;
       const showList = !more || repick || r.people.some(p => fresh(p) && r.people.indexOf(p) < 8);
+      // 목록을 보는 동안, 미리 체크된 인물의 Who is를 미리 정리해 둠 (체크를 풀면 버림)
+      const pre = new Map();
+      if (showList) for (const i of defaultPicks(w, r.people, fresh)) {
+        const p = r.people[i], job = r.ask1(COMPOSE(p.call, p.gender), newNotes(p), 6000).then(t => cleanSummary(t, p.call));
+        job.catch(() => {}); pre.set(p, job);
+      }
       const chosen = showList ? await pickPeople(w, r.people, N, { freshOnly: fresh }) : [];
       // 이미 있는 인물도 이번 분석의 중요도 순서로 (Character Profile 순서)
       for (const c of people(w)) { const p = r.people.find(p => p.names.has(c.title) || p.call === c.title); const rank = p ? String(r.people.indexOf(p) + 1) : ''; if (p && (c.rank !== rank || (!c.full && p.name !== p.call))) { c.rank = rank; c.full ||= p.name !== p.call ? p.name : ''; await store.save(c, { silent: true }); } }
@@ -795,9 +810,9 @@ export function initTalk(h) {
         if (p && personNotes(p, freshTitles).replace(/^# 관계\n.*/s, '').trim()) targets.push({ c, p, mode: 'merge' });
       }
       state.total = targets.length + 1; redrawAna(w); if (!room) renderList();
-      state.phaseStart = Date.now();
+      state.phaseStart = Date.now(); state.par = WRITE_PAR;
       const failedPeople = [];
-      await r.pool([{ plot: true }, ...targets], SCAN_PAR, async t => {
+      await r.pool([{ plot: true }, ...targets], WRITE_PAR, async t => {
         const t0 = Date.now();
         if (t.plot) {
           const text = await plotText;
@@ -810,11 +825,11 @@ export function initTalk(h) {
           if (who?.id === plot.id) { who.ed.value = text; }
         } else try {
           const now = (await store.getText(t.c.id)).trim();
-          let notes = personNotes(t.p, t.mode === 'merge' ? freshTitles : null);
-          if (!notes.trim() && t.mode === 'new') notes = `# 이름\n${[...t.p.names].join(', ')}\n\n# 등장\n${appearNotes(t.p)}`;
-          const text = now
+          const notes = t.mode === 'new' ? newNotes(t.p) : personNotes(t.p, freshTitles);
+          const early = !now && pre.has(t.p) ? await pre.get(t.p).catch(() => null) : null; // 미리 정리한 것 (실패했으면 다시)
+          const text = early || (now
             ? cleanSummary(await r.ask1(MERGE(t.c.title), `# 지금 정리\n${now}\n\n# 새 회차에서 모은 내용\n${notes}`, 6000), t.c.title)
-            : cleanSummary(await r.ask1(COMPOSE(t.c.title, t.c.gender), notes, 6000), t.c.title);
+            : cleanSummary(await r.ask1(COMPOSE(t.c.title, t.c.gender), notes, 6000), t.c.title));
           if (text) await store.setText(t.c.id, text);
           if (t.mode === 'merge') { const chat = await getChat(t.c); if (chat.messages.length) { chat.messages.push({ id: msgId(), from: 'sys', text: `이제 ‘${last}’까지 알아요`, at: new Date().toISOString() }); await putChat(t.c, chat); } }
           if (who?.id === t.c.id) { who.ed.value = await store.getText(t.c.id); }
@@ -1093,7 +1108,7 @@ export function initTalk(h) {
       await stream(sys, msgs, ctl.signal, t => {
         state.text += t; refreshSoon(c);
         if (runaway(state.text, lenOf(c).bubbles)) { state.cut = true; ctl.abort(); } // 같은 말 되풀이·말풍선 과다 → 그만 받음
-      }, lenOf(c).tokens).catch(e => { if (!(state.cut && e.name === 'AbortError')) throw e; });
+      }, lenOf(c).tokens, c.model || chatPrefs.model()).catch(e => { if (!(state.cut && e.name === 'AbortError')) throw e; });
       const parts = splitBubbles(state.text, lenOf(c).bubbles);
       if (parts.length) {
         const fresh = await getChat(c), now = Date.now();
@@ -1129,7 +1144,7 @@ export function initTalk(h) {
     await putChat(c, fresh);
   }
 
-  async function stream(system, messages, signal, onText, maxTokens = 1200) {
+  async function stream(system, messages, signal, onText, maxTokens = 1200, model = chatPrefs.model()) {
     const apiError = (status, detail, after) => Object.assign(new Error(
       status === 401 ? 'API 키가 맞지 않아요. 설정 → 연결 키에서 확인해 주세요.' :
       status === 429 ? '요청이 몰렸어요. 잠시 뒤 다시 받아 주세요.' :
@@ -1140,7 +1155,7 @@ export function initTalk(h) {
     let res;
     try {
       res = await fetch(API, { method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-api-key': chatPrefs.key(), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-        body: JSON.stringify({ model: chatPrefs.model(), max_tokens: maxTokens, stream: true, system, messages }) });
+        body: JSON.stringify({ model, max_tokens: maxTokens, stream: true, system, messages }) });
     } catch (e) { if (e.name === 'AbortError') throw e; throw Object.assign(new Error('인터넷 연결이 끊겨 답을 못 받았어요.'), { retry: true }); }
     if (!res.ok) { let d = ''; try { d = (await res.json()).error?.message || ''; } catch {} throw apiError(res.status, d, +res.headers.get('retry-after') || 0); }
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '', ended = false, stop = '';
