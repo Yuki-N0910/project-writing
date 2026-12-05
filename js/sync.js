@@ -162,6 +162,7 @@ async function syncSettings(rootId) {
   const remote = await drive.findRole('settings');
   if (localStorage.getItem('writer.settingsPending')) {
     // 드라이브에 있는 값 위에, 이 기기에서 값이 있는 항목만 덮어씀 (키가 없는 기기가 다른 기기의 키를 지우지 않게)
+    const snap = {}; for (const k of SHARED) snap[k] = localStorage.getItem(k); // 올리는 동안 또 바뀌면 그 값은 지키고 다음에 다시 올림
     let data = {};
     if (remote) { try { data = JSON.parse(await drive.download(remote.id)) || {}; } catch {} }
     for (const k of SHARED) { const v = localStorage.getItem(k); if (v) data[k] = v; else if (localStorage.getItem('writer.cleared.' + k)) delete data[k]; }
@@ -169,14 +170,19 @@ async function syncSettings(rootId) {
     const dataUrl = 'data:application/json;base64,' + btoa(unescape(encodeURIComponent(json)));
     const r = await drive.uploadImage({ id: remote?.id, name: '앱 설정.json', parent: rootId, props: { writerRole: 'settings' }, dataUrl });
     localStorage.setItem('writer.settingsRemoteVersion', r.version);
-    localStorage.removeItem('writer.settingsPending');
-    for (const k of SHARED) { localStorage.removeItem('writer.cleared.' + k); if (data[k]) localStorage.setItem(k, data[k]); }
+    const changedMeanwhile = SHARED.some(k => localStorage.getItem(k) !== snap[k]);
+    if (!changedMeanwhile) localStorage.removeItem('writer.settingsPending');
+    for (const k of SHARED) {
+      if (localStorage.getItem(k) !== snap[k]) continue; // 올리는 사이 이 기기에서 바꾼 값(탭 켜기 등)은 덮지 않음
+      localStorage.removeItem('writer.cleared.' + k); if (data[k]) localStorage.setItem(k, data[k]);
+    }
     store.notify('settings');
     return;
   }
   if (!remote || remote.version === localStorage.getItem('writer.settingsRemoteVersion')) return;
   try {
     const data = JSON.parse(await drive.download(remote.id));
+    if (localStorage.getItem('writer.settingsPending')) return; // 받는 사이 이 기기에서 바꿨으면 이 기기 것을 다음에 올림
     for (const k of SHARED) { if (data[k]) localStorage.setItem(k, data[k]); else if (k !== 'writer.panels' && k !== 'writer.noteSections') localStorage.removeItem(k); } // 배치가 아직 없는 파일이면 이 기기 배치 유지
     localStorage.setItem('writer.settingsRemoteVersion', remote.version);
     store.notify('settings');

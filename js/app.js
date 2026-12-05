@@ -299,6 +299,8 @@ window.addEventListener('keydown', e => { if (drag?.on && e.key === 'Escape') { 
 /* ───────────── 메뉴 / 모달 ───────────── */
 function openMenu(anchor, items) {
   const m = $('#menu');
+  if (!m.hidden && m._anchor === anchor) { closeMenu(); return; } // 같은 버튼을 다시 누르면 닫힘
+  m._anchor = anchor;
   // 설정 같은 창이 열려 있으면 그 창 안에 띄움 (창이 맨 위 층이라 밖에 두면 창 뒤에 가려짐)
   const host = $('#modal').open ? $('#modal') : document.body;
   if (m.parentElement !== host) host.append(m);
@@ -318,10 +320,15 @@ function openMenu(anchor, items) {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   m.animate(reduce ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 1, transform: 'scale(1)' }],
     { duration: 140, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' });
-  setTimeout(() => document.addEventListener('pointerdown', outside, { once: true }), 0);
+  setTimeout(() => document.addEventListener('pointerdown', outside, { once: true, capture: true }), 0);
 }
-function outside(e) { if (!$('#menu').contains(e.target)) closeMenu(); else document.addEventListener('pointerdown', outside, { once: true }); }
-function closeMenu() { $('#menu').hidden = true; }
+function outside(e) {
+  const m = $('#menu');
+  // 메모 안이나 메뉴를 연 버튼을 누른 거면 그대로 둠 (버튼은 눌러서 닫기)
+  if (m.contains(e.target) || m._anchor?.contains(e.target)) document.addEventListener('pointerdown', outside, { once: true, capture: true });
+  else closeMenu();
+}
+function closeMenu() { const m = $('#menu'); m.hidden = true; m._anchor = null; document.removeEventListener('pointerdown', outside, { capture: true }); } // 편집기가 누름을 먼저 잡아도 알 수 있게 capture 단계에서
 
 function modal(build) {
   return new Promise(resolve => {
@@ -701,7 +708,7 @@ class TrtDivider extends WidgetType {
 // 메모 구역 추가: 이름을 받아 구역 목록 끝에 넣고(모든 폴더·기기 공통), 지금 폴더 화면 맨 아래 새 구역으로 커서를 옮김
 async function addNoteSection() {
   const taken = new Set(['synopsis', 'treatment', '시놉시스', '트리트먼트', 'ai', ...noteSections().map(x => x.label.toLowerCase())]);
-  const inp = el('input', { type: 'text', placeholder: '예: 인물, 세계관, 메모', autocomplete: 'off', spellcheck: 'false', maxlength: '20', 'aria-label': '구역 이름' });
+  const inp = el('input', { type: 'text', placeholder: '예: 인물, 세계관', autocomplete: 'off', spellcheck: 'false', maxlength: '20', 'aria-label': '메모 이름' });
   const msg = el('p', { class: 'set-sheet-msg', hidden: '' });
   const name = await modal(done => {
     const ok = () => {
@@ -712,9 +719,10 @@ async function addNoteSection() {
     };
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
     setTimeout(() => inp.focus(), 50);
-    return [el('h3', { text: '메모 구역 추가' }),
-      el('p', { class: 'modal-desc', text: '모든 폴더 메모 맨 아래에 이 이름의 구역이 생겨요. 오른쪽 탭의 ⋯에서 탭으로도 열 수 있어요.' }),
-      inp, msg, el('div', { class: 'set-card' }, actRow('추가', ICON_CHEV, ok))];
+    // 입력칸 오른쪽에 붙은 '확인' (닫기·취소 버튼은 없음, 바깥을 누르면 닫힘)
+    return [el('h3', { text: '메모 추가' }),
+      el('p', { class: 'modal-desc', text: '모든 폴더 메모 맨 아래에 이 이름의 칸이 생겨요.' }),
+      el('div', { class: 'inline-field' }, inp, el('button', { type: 'button', class: 'inline-ok', text: '확인', onclick: ok })), msg];
   });
   if (!name) return;
   let list = []; try { list = JSON.parse(localStorage.getItem('writer.noteSections') || '[]'); } catch {}
@@ -722,7 +730,16 @@ async function addNoteSection() {
   localStorage.setItem('writer.noteSections', JSON.stringify(list));
   localStorage.setItem('writer.settingsPending', '1'); sync.soon(800);
   noteSectionsChanged();
-  // 새 구역으로 커서
+  // 만들자마자 오른쪽 사이드바 두 번째 탭으로
+  const p = panelEl('note:' + name), dock = $('#dock-right');
+  if (p) {
+    const panels = [...dock.querySelectorAll(':scope > .panel')];
+    dock.insertBefore(p, panels[1] || null);
+    p.classList.remove('folded'); p.querySelector('.caret')?.classList.add('open');
+    if (!rsideOpen()) setRside(true);
+    updateDocks({ user: true }); synopsis.load();
+  }
+  // 새 칸으로 커서
   const seg = ui.segs[0];
   if (seg?.noteFor && seg.view) { seg.view.focus(); seg.view.dispatch({ selection: { anchor: seg.view.state.doc.length }, scrollIntoView: true }); }
 }
@@ -1184,7 +1201,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1385,7 +1402,34 @@ function openPanelMenu(btn) {
       updateDocks({ user: true }); synopsis.load();
     };
     return b;
-  }));
+  }).concat(here.dataset.panel.startsWith('note:') ? ['-', { label: '탭 삭제', danger: true, run: () => deleteNoteSection(here.dataset.panel.slice(5)) }] : []));
+}
+// 직접 만든 메모 칸 지우기: 탭과 모든 폴더 메모의 그 칸(글·그림 줄)을 함께 지움. 되돌릴 수 없어서 한 번 묻고 지움
+async function deleteNoteSection(name) {
+  const yes = await modal(done => [
+    el('h3', { text: `‘${name}’ 탭을 삭제할까요?` }),
+    el('p', { class: 'modal-desc', text: `모든 폴더 메모의 ‘${name}’ 칸도 함께 지워져요. 그 칸에 쓴 글과 그림은 되돌릴 수 없어요.` }),
+    el('div', { class: 'inline-field end' }, el('button', { type: 'button', class: 'inline-ok danger', text: '삭제', onclick: () => done(true) })),
+  ]);
+  if (!yes) return;
+  await flushAll();
+  const id = 'c:' + name;
+  // 먼저 폴더 메모에서 그 칸을 뺌 (칸 이름을 아는 동안 나눠야 하므로 목록에서 빼기 전에)
+  for (const n of store.all().filter(x => x.note && !x.deleted && x.parentId != null)) {
+    const t = await store.getText(n.id), parts = splitNote(t);
+    parts[id] = '';
+    const next = joinNote(parts);
+    if (next !== t) await store.setText(n.id, next);
+  }
+  let list = []; try { list = JSON.parse(localStorage.getItem('writer.noteSections') || '[]'); } catch {}
+  localStorage.setItem('writer.noteSections', JSON.stringify(list.filter(x => x !== name)));
+  const pid = 'note:' + name;
+  panelEl(pid)?.remove(); notePanelReg.delete(pid); delete foldPanel[pid]; delete panelPos[pid]; localStorage.removeItem('writer.fold.' + pid);
+  if (!document.querySelector('#dock-left > .panel, #dock-right > .panel')) $('#dock-right').append(panelEl('synopsis'));
+  updateDocks({ user: true });
+  localStorage.setItem('writer.settingsPending', '1'); sync.soon(800);
+  if (ui.segs[0]?.noteFor) openEditor(); // 열린 폴더 화면을 새 칸 목록으로 다시 그림
+  synopsis.load();
 }
 const panelLine = el('div', { class: 'drop-line', id: 'panel-line', hidden: '' }); document.body.append(panelLine);
 function panelTarget(x, y) {

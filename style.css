@@ -725,3 +725,11 @@ body.edge-left .side-float:not(.right), body.edge-right .side-float.right { disp
 .lb-box img { max-width: min(92vw, 1400px); max-height: calc(88dvh - 60px); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.18); background: var(--bg); }
 .lb-act { min-height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--side); color: var(--text); font-size: 14px; }
 .syn-body .note-mini .cm-scroller, .syn-body .note-mini .cm-content { font-family: inherit; }
+/* 이름 입력칸 + 오른쪽에 붙은 확인 */
+.inline-field { display: flex; align-items: stretch; gap: 8px; }
+#modal-form .inline-field input { flex: 1; min-width: 0; width: auto; }
+.inline-ok { flex: none; min-height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--side); color: var(--text); font-size: 14px; font-weight: 600; }
+.inline-ok:active { background: var(--sel); }
+#modal:has(.inline-field) { width: min(380px, calc(100vw - 24px)); }
+.inline-field.end { justify-content: flex-end; }
+.inline-ok.danger { color: var(--bad); }
