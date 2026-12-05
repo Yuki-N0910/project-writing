@@ -192,10 +192,10 @@ export function initTalk(h) {
     saveWho(true); who = null;
     body.className = 'talk-body is-list';
     if (!work) { body.replaceChildren(el('p', { class: 'syn-empty', text: '작품 폴더 안의 문서를 열면 그 작품의 인물이 보여요.' })); return; }
-    const w = work, list = people(w), top = await findRow(w);
+    const w = work, list = people(w), v = anaView(w), top = v ? el('div', { class: 'talk-banner talk-list-banner' + (v.bad ? ' bad' : ''), role: 'status' }, ...viewEls(v)) : null; // 원고 분석 진행은 여기에도 (줄거리 줄은 Character Profile에)
     if (w !== work || room) return;
     if (!list.length) {
-      body.replaceChildren(top, el('p', { class: 'syn-empty talk-list-empty', text: '아직 인물이 없어요. 원고에서 찾거나, 위의 + 로 직접 추가하세요.' }));
+      body.replaceChildren(...[top, el('p', { class: 'syn-empty talk-list-empty', text: '아직 인물이 없어요. 위의 + 를 눌러 인물을 추가하세요.' })].filter(Boolean));
       return;
     }
     const s = seen();
@@ -214,7 +214,7 @@ export function initTalk(h) {
     }));
     rows.sort((a, b) => (b.at > a.at ? 1 : b.at < a.at ? -1 : 0));
     if (w !== work || room) return;
-    body.replaceChildren(top, ...rows.map(r => r.node));
+    body.replaceChildren(...[top, ...rows.map(r => r.node)].filter(Boolean));
   }
 
   async function renderRoom() {
@@ -382,7 +382,9 @@ export function initTalk(h) {
       inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ok(); } });
       setTimeout(() => inp.focus(), 50);
       const pick = rangePicker(work, range, (key, id) => { range[key] = id; });
-      return [el('h3', { text: '인물 추가' }),
+      // 제목 오른쪽 끝: 캐릭터 자동 추가 (원고를 읽고 추천 → 범위 고르는 창으로)
+      const auto = el('button', { type: 'button', class: 'inline-ok talk-auto', text: '캐릭터 자동 추가', onclick: () => { done(null); setTimeout(() => findDialog(work), 60); } });
+      return [el('div', { class: 'talk-add-head' }, el('h3', { text: '인물 추가' }), auto),
         el('p', { class: 'modal-desc', text: `‘${store.get(work).title}’의 Talk에 대화방이 생겨요.` }),
         el('div', { class: 'inline-field' }, inp, el('button', { type: 'button', class: 'inline-ok', text: '확인', onclick: ok })), msg,
         el('div', { class: 'talk-add-row' }, el('span', { class: 'talk-range-lbl', text: '성별' }), segButtons(GENDERS, gender, v => { gender = v; })),
@@ -735,13 +737,15 @@ export function initTalk(h) {
       const fresh = more ? p => !people(w).some(c => p.names.has(c.title)) && [...p.eps.keys()].every(t => freshTitles.has(t)) : null;
       const showList = !more || repick || r.people.some(p => fresh(p) && r.people.indexOf(p) < 8);
       const chosen = showList ? await pickPeople(w, r.people, N, { freshOnly: fresh }) : [];
+      // 이미 있는 인물도 이번 분석의 중요도 순서로 (Character Profile 순서)
+      for (const c of people(w)) { const p = r.people.find(p => p.names.has(c.title) || p.call === c.title); const rank = p ? String(r.people.indexOf(p) + 1) : ''; if (p && (c.rank !== rank || (!c.full && p.name !== p.call))) { c.rank = rank; c.full ||= p.name !== p.call ? p.name : ''; await store.save(c, { silent: true }); } }
       // 3단계: 대화방 · Who is · 줄거리
       state.phase = 'write'; state.done = 0; state.got = 0;
       const targets = [];
       for (const p of chosen || []) {
         const f = await ensureFolder(w);
         const c = await store.create('doc', f.id, p.call);
-        Object.assign(c, { char: true, gender: p.gender, seed: '', rfrom: range.rfrom || null, rto: range.rto || null, hello: true });
+        Object.assign(c, { char: true, gender: p.gender, seed: '', rfrom: range.rfrom || null, rto: range.rto || null, hello: true, full: p.name !== p.call ? p.name : '', rank: String(r.people.indexOf(p) + 1) });
         await store.save(c, { silent: true });
         targets.push({ c, p, mode: 'new' });
       }
@@ -775,6 +779,7 @@ export function initTalk(h) {
         state.done++; redrawAna(w);
       });
       sync.soon(1000);
+      h.placeProfile?.(); // 처음 분석이 끝나면 Character Profile 탭이 생김
     } catch (e) {
       if (e.name !== 'AbortError') anaErr.set(w, `원고 분석이 ${state?.phase === 'read' ? `${state.done}/${state.total}에서 ` : ''}멈췄어요. ${e.message || ''}`.trim());
     } finally { release(); ana.delete(w); redrawAna(w); }
@@ -791,6 +796,7 @@ export function initTalk(h) {
   }
   async function redrawAna(w) {
     if (w !== work) return;
+    renderProfile();
     if (!room) { // 진행 중엔 목록 위 띠만 바꿈 (목록을 통째로 다시 그리면 깜빡임)
       const old = body.querySelector('.talk-list-banner'), v = anaView(w);
       if (old && v?.busy) old.replaceWith(el('div', { class: 'talk-banner talk-list-banner', role: 'status' }, ...viewEls(v)));
@@ -806,8 +812,7 @@ export function initTalk(h) {
     const v = anaView(w), p = plotOf(w);
     const icon = () => { const i = el('span', { class: 'talk-doc-ic', 'aria-hidden': 'true' }); i.innerHTML = h.SVG.doc; return i; };
     if (v && (v.busy || !p)) return el('div', { class: 'talk-banner talk-list-banner' + (v.bad ? ' bad' : ''), role: 'status' }, ...viewEls(v));
-    if (!p) return el('button', { type: 'button', class: 'talk-row talk-find', onclick: () => findDialog(w) }, icon(),
-      el('span', { class: 'talk-row-main' }, el('b', { class: 'talk-name', text: '원고에서 인물 찾기' }), el('span', { class: 'talk-prev', text: '원고를 읽고 주요 인물과 줄거리를 정리해요' })));
+    if (!p) return null; // 인물 찾기는 + → 인물 추가 → 캐릭터 자동 추가에서
     const fresh = await newEpisodes(w);
     const row = el('div', { class: 'talk-plot-row' },
       el('button', { type: 'button', class: 'talk-row talk-find', onclick: () => openRoom(p.id) }, icon(),
@@ -816,6 +821,53 @@ export function initTalk(h) {
     return v ? el('div', {}, row, el('div', { class: 'talk-banner talk-list-banner bad', role: 'status' }, ...viewEls(v))) : row;
   }
   const upTo = p => (p.title.match(/ - (.+까지)의 줄거리$/) || [])[1] || p.title; // '연재 - 25화까지의 줄거리' → '25화까지'
+  /* ── Character Profile 탭: 작품 인물의 Who is를 카드로 이어 보기 (원본은 각 인물의 Who is 하나) ──
+     맨 위: 원고 분석 진행 · 줄거리 줄(분석 이어서). 그 아래 이름 칩(누르면 그 카드로), 인물 카드(중요도 순, 직접 추가한 인물은 뒤) */
+  const pBody = $('#profile-body');
+  let profT = 0, profSeq = 0;
+  const profileSoon = () => { clearTimeout(profT); profT = setTimeout(renderProfile, 250); };
+  const GLABEL = { he: '남', she: '여', they: '???' };
+  async function renderProfile() {
+    if (!pBody) return;
+    const seq = ++profSeq, w = workOf();
+    if (!w) { pBody.replaceChildren(el('p', { class: 'syn-empty', text: '작품 폴더 안의 문서를 열면 그 작품의 인물 프로필이 보여요.' })); return; }
+    const list = people(w).slice().sort((a, b) => (Number(a.rank) || 1e9) - (Number(b.rank) || 1e9) || (a.createdAt || 0) - (b.createdAt || 0));
+    const top = await findRow(w);
+    const cards = await Promise.all(list.map(async c => {
+      const t = (await store.getText(c.id)).trim();
+      const card = el('article', { class: 'prof-card', 'data-id': c.id });
+      const head = el('button', { type: 'button', class: 'prof-head', 'aria-label': `${c.title} ${whoLabel(c.gender)} 열기`, onclick: () => openWho(c.id) },
+        face(c, 34), el('span', { class: 'prof-name' }, el('b', { text: c.title }), el('span', { class: 'prof-sub', text: [c.full, GLABEL[c.gender] || '남'].filter(Boolean).join(' · ') })));
+      card.append(head);
+      if (!t) { card.append(el('p', { class: 'prof-none', text: '아직 정리가 없어요. 대화방의 ' + whoLabel(c.gender) + '에서 정리할 수 있어요.' })); return card; }
+      let sec = null;
+      for (const raw of t.split('\n')) {
+        const line = raw.trim(); if (!line) continue;
+        const headName = line.replace(/[:：]$/, '');
+        if (HEADS.includes(headName)) { sec = el('div', { class: 'prof-sec' }, el('div', { class: 'prof-label', text: headName })); card.append(sec); continue; }
+        if (!sec) { sec = el('div', { class: 'prof-sec' }); card.append(sec); }
+        if (/^대표 대사\s*[:：]?$/.test(line)) { sec.append(el('div', { class: 'prof-sublabel', text: '대표 대사' })); continue; }
+        sec.append(el('div', { class: 'prof-line' + (/^[-•]\s*["“]/.test(line) ? ' quote' : ''), text: line.replace(/^[-•]\s*/, '') }));
+      }
+      return card;
+    }));
+    if (seq !== profSeq) return;
+    const keep = pBody.scrollTop;
+    const kids = [top];
+    if (list.length > 1) kids.push(el('div', { class: 'prof-chips', role: 'navigation', 'aria-label': '인물로 이동' },
+      ...list.map(c => el('button', { type: 'button', class: 'talk-chip', text: c.title, onclick: () => { const k = pBody.querySelector(`.prof-card[data-id="${c.id}"]`); if (k) pBody.scrollTo({ top: k.offsetTop - pBody.offsetTop - 6, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); } }))));
+    if (!list.length) kids.push(el('p', { class: 'syn-empty', text: '아직 인물이 없어요. Talk의 + → 인물 추가에서 직접 추가하거나 ‘캐릭터 자동 추가’로 원고에서 찾을 수 있어요.' }));
+    kids.push(...cards);
+    pBody.replaceChildren(...kids.filter(Boolean));
+    pBody.scrollTop = keep;
+    if (plotOf(w) && !localStorage.getItem('writer.profilePlaced')) h.placeProfile?.(); // 다른 기기에서 분석한 작품이어도 한 번 꺼내 둠
+  }
+  // 프로필 카드 이름을 누르면 Talk에서 그 인물의 Who is
+  async function openWho(id) {
+    h.showPanel?.();
+    room = id; tab = 'who'; await render();
+  }
+
   // 범위 고르고 시작
   async function findDialog(w) {
     const range = { rfrom: null, rto: null };
@@ -1089,6 +1141,7 @@ export function initTalk(h) {
   // 다른 기기에서 대화·정리가 바뀌었으면 다시 그림 (쓰는 중인 정리 칸은 건드리지 않음)
   let talkRerender = 0;
   store.on((kind, id) => {
+    if (kind === 'content' || kind === 'remote' || kind === 'tree') { const n = id && store.get(id); if (!id || !n || n.char || n.tk === 'plot' || n.talk) profileSoon(); }
     if (kind !== 'remote' && kind !== 'tree') return;
     const n = id && store.get(id);
     if (kind === 'remote' && n && who && n.id === who.id) { if (!who.ed.hasFocus) store.getText(n.id).then(t => { if (who && !who.ed.hasFocus) who.ed.value = t; }); return; }
@@ -1103,10 +1156,10 @@ export function initTalk(h) {
     }, 150);
   });
 
-  render();
+  render(); renderProfile();
   return {
     render,
-    onSelect: () => { if (workOf() !== work) { room = null; render(); } }, // 다른 작품 문서를 열면 그 작품의 Talk로
+    onSelect: () => { if (workOf() !== work) { room = null; render(); renderProfile(); } }, // 다른 작품 문서를 열면 그 작품의 Talk로
     flush: () => saveWho(true),
     _state: () => ({ room, tab, work }),
   };

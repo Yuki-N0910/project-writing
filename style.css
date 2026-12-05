@@ -1011,3 +1011,29 @@ body.typewriter #editor.single .cm-content { padding-bottom: 55vh !important; }
 .talk-find-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
 .talk-find-count { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .talk-find-foot .inline-ok { min-height: 36px; padding: 0 16px; font-size: 14px; color: var(--text); }
+
+/* ── Character Profile 탭: 인물 카드 이어 보기 (1.12.0) ── */
+.profile-body { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 4px 8px 14px; display: flex; flex-direction: column; gap: 10px; }
+.profile-body > .talk-plot-row, .profile-body > .talk-banner { margin: 0; }
+.prof-chips { display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 2px 0; scrollbar-width: none; }
+.prof-chips::-webkit-scrollbar { display: none; }
+.prof-chips .talk-chip { flex: none; }
+.prof-card { border-radius: 12px; padding: 10px 12px 12px; background: var(--bg); box-shadow: 0 0 0 .5px color-mix(in srgb, var(--text) 12%, transparent); scroll-margin-top: 6px; }
+.prof-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin: -4px 0 2px; padding: 0; text-align: left; color: var(--text); border-radius: 8px; }
+.prof-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.prof-name b { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+.prof-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prof-sec { margin-top: 9px; }
+.prof-label { font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 2px; letter-spacing: .02em; }
+.prof-sublabel { font-size: 11.5px; color: var(--muted); margin: 6px 0 1px; }
+.prof-line { font-size: 13px; line-height: 1.55; color: var(--text); padding-left: 10px; position: relative; }
+.prof-line::before { content: ''; position: absolute; left: 1px; top: .72em; width: 3px; height: 3px; border-radius: 50%; background: var(--muted); }
+.prof-line.quote { color: color-mix(in srgb, var(--text) 82%, transparent); }
+.prof-line.quote::before { display: none; }
+.prof-none { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+/* 인물 추가 창 제목 줄: 오른쪽 끝에 캐릭터 자동 추가 */
+.talk-add-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#modal-form .talk-add-head h3 { margin: 0; }
+.talk-auto { flex: none; min-height: 32px; padding: 0 12px; font-size: 13px; color: var(--text); }
+.profile-body > * { flex: none; }
+.panel.folded .talk-body, .panel.folded .profile-body { display: none; }

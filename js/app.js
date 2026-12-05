@@ -1279,7 +1279,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1419,6 +1419,7 @@ function setupPanels() {
   wireNotePanel(panelEl('synopsis'), 'writer.synFolded');
   wireNotePanel(panelEl('treatment'), 'writer.trtFolded');
   wireNotePanel(panelEl('talk'), 'writer.talkFolded');
+  wireNotePanel(panelEl('profile'), 'writer.profileFolded');
   $('#chat .panel-more').addEventListener('click', e => { e.stopPropagation(); openPanelMenu(e.currentTarget); });
   // 끌어서 놓은 직후의 클릭은 접기로 받지 않음
   $('#chat-fold').addEventListener('click', e => {
@@ -1428,7 +1429,7 @@ function setupPanels() {
   applyLayout();
 }
 // 탭 목록: 메모 구역(Synopsis, Treatment, 직접 만든 구역) 다음에 Talk, AI
-const panelNames = () => [...noteSections().map(x => [x.panel, x.label]), ['talk', 'Talk'], ['ai', 'AI']];
+const panelNames = () => [...noteSections().map(x => [x.panel, x.label]), ['talk', 'Talk'], ['profile', 'Character Profile'], ['ai', 'AI']];
 const panelIds = () => panelNames().map(x => x[0]);
 function wireNotePanel(p, key) {
   const fold = (f, user, init) => { p.classList.toggle('folded', f); p.querySelector('.caret').classList.toggle('open', !f); localStorage.setItem(key, f ? '1' : ''); if (!init) updateDocks({ user }); };
@@ -1491,7 +1492,7 @@ function openPanelMenu(btn) {
           const order = panelIds();
           ref = [...d.querySelectorAll(':scope > .panel')].find(q => order.indexOf(q.dataset.panel) > order.indexOf(id)) || null;
         }
-        d.insertBefore(p, ref || null); p.classList.remove('folded'); p.querySelector('.caret')?.classList.add('open'); if (id === 'synopsis') localStorage.setItem('writer.synFolded', ''); else if (id === 'treatment') localStorage.setItem('writer.trtFolded', ''); else if (id === 'talk') localStorage.setItem('writer.talkFolded', ''); else if (id === 'ai') localStorage.setItem('writer.chatFolded', ''); else localStorage.setItem('writer.fold.' + id, ''); }
+        d.insertBefore(p, ref || null); p.classList.remove('folded'); p.querySelector('.caret')?.classList.add('open'); if (id === 'synopsis') localStorage.setItem('writer.synFolded', ''); else if (id === 'treatment') localStorage.setItem('writer.trtFolded', ''); else if (id === 'talk') localStorage.setItem('writer.talkFolded', ''); else if (id === 'profile') localStorage.setItem('writer.profileFolded', ''); else if (id === 'ai') localStorage.setItem('writer.chatFolded', ''); else localStorage.setItem('writer.fold.' + id, ''); }
       updateDocks({ user: true }); synopsis.load();
     };
     return b;
@@ -2440,6 +2441,17 @@ var talk = initTalk({
     if (p.classList.contains('folded')) foldPanel.talk(false, true);
     updateDocks({ user: true });
     if (!rsideOpen() && p.parentElement.id === 'dock-right') setRside(true);
+  },
+  // 원고 분석이 처음 끝나면 Character Profile 탭을 Talk 아래에 한 번 꺼내 둠 (나중에 숨기면 다시 꺼내지 않음)
+  placeProfile: () => {
+    if (localStorage.getItem('writer.profilePlaced')) return;
+    localStorage.setItem('writer.profilePlaced', '1');
+    const p = panelEl('profile'), t = panelEl('talk');
+    if (p.parentElement.id !== 'panel-store') return;
+    const d = t.parentElement.id === 'panel-store' ? $('#dock-right') : t.parentElement;
+    d.insertBefore(p, t.parentElement === d ? t.nextElementSibling : null);
+    if (p.classList.contains('folded')) foldPanel.profile(false, true);
+    updateDocks({ user: true });
   },
 });
 migrateCharacters();

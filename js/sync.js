@@ -21,8 +21,8 @@ function setStatus(state, detail = '') {
 
 const fileName = n => (n.type !== 'doc' ? n.title : n.chatOf || n.tk === 'memo' ? `${n.title}.json` : n.note && n.parentId == null ? `${n.title}.md` : `${n.title}.txt`); // AI 지침은 .md, Talk 대화 기록은 .json
 // Talk: 드라이브 파일 속성 ↔ 노드 (인물 성별·얼굴·참고 원고 범위, 대화 기록이 누구 것인지)
-const talkProps = n => ({ talk: n.talk ? '1' : '', char: n.char ? '1' : '', chatOf: n.chatOf || '', gender: n.gender || '', seed: n.seed || '', rfrom: n.rfrom || '', rto: n.rto || '', len: n.len || '', tk: n.tk || '' });
-const talkFromProps = (n, p) => { n.talk = p.talk === '1'; n.char = p.char === '1'; n.chatOf = p.chatOf || null; n.gender = p.gender || ''; n.seed = p.seed || ''; n.rfrom = p.rfrom || null; n.rto = p.rto || null; n.len = p.len || ''; n.tk = p.tk || ''; };
+const talkProps = n => ({ talk: n.talk ? '1' : '', char: n.char ? '1' : '', chatOf: n.chatOf || '', gender: n.gender || '', seed: n.seed || '', rfrom: n.rfrom || '', rto: n.rto || '', len: n.len || '', tk: n.tk || '', full: n.full || '', rank: n.rank || '' });
+const talkFromProps = (n, p) => { n.talk = p.talk === '1'; n.char = p.char === '1'; n.chatOf = p.chatOf || null; n.gender = p.gender || ''; n.seed = p.seed || ''; n.rfrom = p.rfrom || null; n.rto = p.rto || null; n.len = p.len || ''; n.tk = p.tk || ''; n.full = p.full || ''; n.rank = p.rank || ''; };
 const stripExt = name => name.replace(/\.(txt|md|json)$/, '');
 const stamp = () => new Date().toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
