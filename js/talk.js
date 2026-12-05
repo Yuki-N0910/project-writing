@@ -34,7 +34,7 @@ function faceUrl(seed) {
 
 export function initTalk(h) {
   const { el, $, svgEl, openMenu, closeMenu, modal, confirmBox, ask, segButtons, noteMiniEditor, workOf, openSettings } = h;
-  const body = $('#talk-body'), title = $('#talk-title'), back = $('#talk-back'), addBtn = $('#talk-add');
+  const body = $('#talk-body'), title = $('#talk-title'), back = $('#talk-back'), addBtn = $('#talk-add'), setBtn = $('#talk-set');
   let room = null;           // 열린 인물 id (null이면 목록)
   let tab = 'talk';          // 대화방 안: 'talk' | 'who'
   let work = null;           // 지금 작품
@@ -99,7 +99,7 @@ export function initTalk(h) {
   async function render() {
     work = workOf();
     if (room && (!store.get(room) || store.get(room).deleted || workOf(room) !== work)) room = null;
-    back.hidden = !room; addBtn.hidden = !!room || !work;
+    back.hidden = !room; addBtn.hidden = !!room || !work; setBtn.hidden = !room;
     title.replaceChildren();
     if (room) await renderRoom(); else await renderList();
   }
@@ -197,17 +197,7 @@ export function initTalk(h) {
   }
 
   function renderWho(c, chips) {
-    body.className = 'talk-body is-who';
-    const docs = docsOf(work);
-    const pick = (btn, key) => openMenu(btn, [
-      { label: key === 'rfrom' ? '처음부터' : '끝까지', run: () => setRange(c, key, null) }, '-',
-      ...docs.map(d => ({ label: d.title, run: () => setRange(c, key, d.id) })),
-    ]);
-    const fromBtn = el('button', { type: 'button', class: 'talk-range-btn', text: c.rfrom && store.get(c.rfrom) ? docTitle(c.rfrom) : '처음부터' });
-    const toBtn = el('button', { type: 'button', class: 'talk-range-btn', text: c.rto && store.get(c.rto) ? docTitle(c.rto) : '끝까지' });
-    fromBtn.onclick = e => { e.stopPropagation(); pick(fromBtn, 'rfrom'); };
-    toBtn.onclick = e => { e.stopPropagation(); pick(toBtn, 'rto'); };
-    const range = el('div', { class: 'talk-range' }, el('span', { class: 'talk-range-lbl', text: '참고 원고' }), fromBtn, el('span', { class: 'talk-range-sep', text: '~' }), toBtn);
+    body.className = 'talk-body is-who'; // 참고 원고 범위는 머리줄 설정 아이콘에서
     if (!who || who.id !== c.id) {
       saveWho(true);
       const ed = noteMiniEditor(`${c.title} 정리`);
@@ -218,7 +208,7 @@ export function initTalk(h) {
       ed.addEventListener('blur', () => saveWho());
       store.getText(c.id).then(t => { if (who === me) { ed.value = t; me.loaded = true; hint.hidden = !!t.trim(); } });
     }
-    body.replaceChildren(chips, range, who.hint, el('div', { class: 'talk-who-ed' }, who.ed.dom));
+    body.replaceChildren(chips, who.hint, el('div', { class: 'talk-who-ed' }, who.ed.dom));
   }
   async function saveWho(now = false) {
     if (!who || !who.loaded) return;
@@ -229,19 +219,38 @@ export function initTalk(h) {
     await store.setText(c.id, v); sync.soon(now ? 500 : 2000);
   }
   async function setRange(c, key, id) {
-    c[key] = id; await store.save(c, { silent: true }); sync.soon(1500); render();
+    c[key] = id; await store.save(c, { silent: true }); sync.soon(1500);
+  }
+
+  /* ── 인물 설정 (머리줄 설정 아이콘): 성별 · 참고 원고 · 얼굴 ── */
+  function settingsPop(c) {
+    const docs = docsOf(work);
+    const pop = el('div', { class: 'talk-set-pop' });
+    const draw = () => {
+      const rangeBtn = (key, empty) => {
+        const b = el('button', { type: 'button', class: 'talk-range-btn', text: c[key] && store.get(c[key]) ? docTitle(c[key]) : empty });
+        b.onclick = e => { e.stopPropagation(); openMenu(b, [{ label: empty, run: async () => { await setRange(c, key, null); reopen(); } }, '-',
+          ...docs.map(d => ({ label: d.title, run: async () => { await setRange(c, key, d.id); reopen(); } }))]); };
+        return b;
+      };
+      const faceBtn = el('button', { type: 'button', class: 'talk-face-btn', 'aria-label': '다른 얼굴' }, face(c, 36), el('span', { text: '다른 얼굴' }));
+      faceBtn.onclick = async e => { e.stopPropagation(); c.seed = c.id + '-' + Math.random().toString(36).slice(2, 7); await store.save(c, { silent: true }); sync.soon(1500); draw(); };
+      pop.replaceChildren(
+        el('div', { class: 'talk-set-title', text: `${c.title} 설정` }),
+        el('div', { class: 'talk-set-row' }, el('span', { class: 'talk-range-lbl', text: '성별' }),
+          segButtons(GENDERS, c.gender || 'he', async v => { c.gender = v; await store.save(c, { silent: true }); sync.soon(1500); const chip = body.querySelectorAll('.talk-chip')[1]; if (chip) chip.textContent = whoLabel(v); })),
+        el('div', { class: 'talk-set-row' }, el('span', { class: 'talk-range-lbl', text: '참고 원고' }), rangeBtn('rfrom', '처음부터'), el('span', { class: 'talk-range-sep', text: '~' }), rangeBtn('rto', '끝까지')),
+        el('p', { class: 'talk-set-desc', text: '이 범위의 원고를 읽고, 그 안에서 일어난 일만 아는 인물로 대답해요.' }),
+        el('div', { class: 'talk-set-row' }, faceBtn));
+    };
+    const reopen = () => { draw(); openMenu(setBtn, [pop]); };
+    draw();
+    openMenu(setBtn, [pop]);
   }
 
   /* ── 인물 메뉴 (머리줄 이름을 누르면) ── */
   function roomMenu(anchor, c) {
-    const genderItems = GENDERS.map(([g, label]) => {
-      const b = el('button', { type: 'button', class: 'check-item' + ((c.gender || 'he') === g ? ' on' : '') }, el('span', { text: label }));
-      b.append(svgEl(h.ICON_CHECK, 'check-ico'));
-      b.onclick = async () => { closeMenu(); c.gender = g; await store.save(c, { silent: true }); sync.soon(1500); render(); };
-      return b;
-    });
     openMenu(anchor, [
-      ...genderItems, '-',
       { label: '이름 바꾸기', run: async () => {
         const t = (await ask('이름 바꾸기', c.title))?.replace(/\s+/g, ' ').trim();
         if (!t || t === c.title) return;
@@ -249,7 +258,6 @@ export function initTalk(h) {
         const cn = chatNodeOf(c.id); if (cn) { await store.rename(cn.id, `${t} 대화`); const chat = await getChat(c); await putChat(c, chat); }
         sync.soon(1000); render();
       } },
-      { label: '다른 얼굴', run: async () => { c.seed = c.id + '-' + Math.random().toString(36).slice(2, 7); await store.save(c, { silent: true }); sync.soon(1500); render(); } },
       { label: '대화 지우기', run: async () => {
         if (!(await confirmBox('대화를 지울까요?', `${c.title}와(과)의 대화가 모두 지워져요. ${whoLabel(c.gender)} 정리는 그대로 남아요.`, '지우기'))) return;
         const chat = await getChat(c); chat.messages = []; chat.memory = ''; chat.memoryUpTo = ''; chat.memoryAt = 0; chat.cleared = Date.now();
@@ -459,6 +467,7 @@ export function initTalk(h) {
 
   back.onclick = () => { room = null; render(); };
   addBtn.onclick = e => { e.stopPropagation(); addPerson(); };
+  setBtn.onclick = e => { e.stopPropagation(); const c = room && store.get(room); if (c) settingsPop(c); };
 
   // 다른 기기에서 대화·정리가 바뀌었으면 다시 그림 (쓰는 중인 정리 칸은 건드리지 않음)
   let talkRerender = 0;

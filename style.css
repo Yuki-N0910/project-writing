@@ -926,3 +926,16 @@ body.typewriter #editor.single .cm-content { padding-bottom: 55vh !important; }
 #modal-form .talk-add-row { margin-top: 12px; }
 #modal-form .talk-add-row .seg-btns { flex: 1; }
 #modal-form .talk-add-desc { margin-top: 6px; }
+/* 인물 설정 (머리줄 설정 아이콘) */
+#talk-set { color: var(--muted); }
+.menu .talk-set-pop { width: 300px; padding: 8px 8px 10px; display: flex; flex-direction: column; gap: 10px; }
+.talk-set-title { font-size: 13px; font-weight: 600; color: var(--muted); padding: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.talk-set-row { display: flex; align-items: center; gap: 6px; padding: 0 4px; flex-wrap: wrap; }
+.talk-set-row .seg-btns { flex: 1; }
+.talk-set-desc { margin: -4px 4px 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.talk-face-btn { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 10px 4px 4px; border-radius: 22px; font-size: 13.5px; color: var(--text); border: 1px solid var(--line); background: var(--bg); }
+/* 메뉴 안이라도 설정 창 버튼은 메뉴 줄 모양(가로 꽉·블록)을 쓰지 않음 */
+.menu .talk-set-pop button { width: auto; display: inline-flex; align-items: center; justify-content: center; }
+.menu .talk-set-pop .seg-btns button { flex: 1; }
+.menu .talk-set-pop .talk-range-btn { flex: 1 1 0; min-width: 0; max-width: none; padding: 0 10px; font-size: 13px; display: block; text-align: center; }
+.menu .talk-set-pop .talk-face-btn { justify-content: flex-start; padding: 4px 14px 4px 4px; }
