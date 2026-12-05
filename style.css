@@ -1043,7 +1043,32 @@ body.typewriter #editor.single .cm-content { padding-bottom: 55vh !important; }
 .panel.folded .talk-body, .panel.folded .profile-body { display: none; }
 .talk-reread { min-height: 36px; padding: 0 14px; font-size: 14px; color: var(--muted); }
 /* Talk 인물 목록: AI 대화 목록처럼 왼쪽으로 밀어 삭제 */
-.talk-swipe { border-radius: 10px; }
+.talk-swipe { border-radius: 10px; flex: none; } /* 목록이 길어도 줄이 눌려 줄어들지 않게 */
 .talk-swipe .talk-row { position: relative; z-index: 1; background: var(--side); border-radius: 0; touch-action: pan-y; will-change: transform; }
 .talk-swipe .talk-row.animating { transition: transform 300ms cubic-bezier(.25, 1, .5, 1); }
 @media (prefers-reduced-motion: reduce) { .talk-swipe .talk-row.animating { transition: transform 150ms ease-out; } }
+/* ── 폴더 메모 맨 아래 Characters (작품 폴더): 얼굴·이름 타일, 누르면 팝업에서 Who is ── */
+.note-chars { padding: 26px 0 24px; font-size: 14px; line-height: 1.4; white-space: normal; cursor: default; }
+.note-chars[hidden] { display: none; }
+.note-chars-div { padding: 0 0 14px !important; }
+.note-chars-body { display: flex; flex-direction: column; gap: 14px; }
+.note-chars-body > .talk-plot-row, .note-chars-body > .talk-banner, .note-chars-body > div > .talk-plot-row { margin: 0; max-width: 460px; }
+.ch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 120px)); gap: 10px; } /* 좁은 화면에서도 두 줄 이상, 넓어도 타일이 커지지 않게 */
+.ch-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 116px; padding: 12px 6px 10px; border-radius: 14px;
+  background: var(--side); border: 1px solid var(--line); color: var(--text); text-align: center; -webkit-user-select: none; user-select: none; }
+@media (hover: hover) { .ch-tile:hover { background: color-mix(in srgb, var(--sel) 45%, var(--side)); } }
+.ch-tile .talk-av { margin-bottom: 6px; }
+.ch-name { font-size: 14px; font-weight: 600; line-height: 1.3; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-full { font-size: 12px; color: var(--muted); line-height: 1.3; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 타일 팝업 */
+#modal.ch-pop { width: min(560px, calc(100vw - 32px)); }
+#modal.ch-pop #modal-form { gap: 14px; padding: 20px 20px 18px; }
+.ch-pop-head { display: flex; align-items: center; gap: 12px; }
+.ch-pop-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+#modal-form .ch-pop-name h3 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+.ch-pop-sub { font-size: 13px; color: var(--muted); }
+.ch-pop-talk { flex: none; min-height: 36px; padding: 0 16px; font-size: 14px; }
+.ch-pop-ed { max-height: min(60dvh, 560px); overflow-y: auto; -webkit-overflow-scrolling: touch; border-top: 1px solid var(--line); padding-top: 12px; }
+.ch-pop-ed .note-mini .cm-scroller { font: inherit; font-size: 14.5px; line-height: 1.75; }
+.ch-pop-ed .note-mini .cm-content { padding: 0; caret-color: var(--text); }
+.ch-pop-ed .note-mini.cm-focused { outline: 0; }

@@ -572,6 +572,7 @@ function attachMouseControl(view) {
   const down = e => {
     lastPointerMouse = e.pointerType === 'mouse';
     if (e.target.closest?.('.cm-img')) return; // 메모 속 그림은 눌러서 크게 보기
+    if (e.target.closest?.('.note-chars')) return; // 폴더 메모 맨 아래 인물 타일은 버튼으로
     if (e.button === 2 || (e.buttons & 2)) { secondaryGuard(e); return; }
     if (!lastPointerMouse || dom.getAttribute('contenteditable') !== 'true') return;
     e.preventDefault(); e.stopPropagation();
@@ -606,7 +607,7 @@ function attachMouseControl(view) {
   for (const t of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']) {
     dom.addEventListener(t, e => {
       if (t === 'contextmenu' || (t === 'mousedown' && e.button === 2)) { secondaryGuard(e); return; }
-      if (lastPointerMouse) { e.preventDefault(); e.stopPropagation(); }
+      if (lastPointerMouse && !e.target.closest?.('.note-chars')) { e.preventDefault(); e.stopPropagation(); } // 폴더 메모 맨 아래 인물 타일은 그대로 누르게
     }, true);
   }
   // 두 손가락 클릭(보조 클릭): 그 순간 글자 영역을 잠깐 '편집 불가'로 바꿔서
@@ -794,6 +795,8 @@ function stickyNoteHead(seg) {
       const y = elx ? elx.getBoundingClientRect().top : v.documentTop + v.lineBlockAt(m.line.from).top + 26;
       if (y <= top + PAD) label = m.sec.label; else { next = y; break; }
     }
+    const ch = v.dom.querySelector('.note-chars:not([hidden]) .note-chars-div');
+    if (ch) { const y = ch.getBoundingClientRect().top; if (y <= top + PAD) { label = 'Characters'; next = Infinity; } else if (y < next) next = y; }
     bar.firstChild.firstChild.textContent = label;
     const push = Math.min(0, next - (top + H));
     bar.style.transform = push ? `translateY(${push}px)` : '';
@@ -824,6 +827,30 @@ function buildTrtDeco(doc) {
   for (const m of ms) r.push(Decoration.line({ class: 'cm-trt-line' }).range(m.line.from), Decoration.replace({ widget: new TrtDivider(m.sec.label, m.sec.id) }).range(m.line.from, m.line.to));
   return Decoration.set(r, true);
 }
+// 폴더 메모 맨 아래 'Characters': 메모 글이 아니라 화면에만 있는 보기 (내용은 각 인물의 Who is, 여기서 고쳐도 같은 파일)
+// 그래서 메모 칸 목록·사이드바 탭에는 없음. 작품 폴더에서만, 인물이 있을 때만 보임 (talk.charTiles가 채움)
+const charsDom = new Map(); // 작품 폴더 id → Characters 화면
+class CharsBlock extends WidgetType {
+  constructor(w) { super(); this.w = w; }
+  // 편집기가 줄을 다시 그릴 때(포커스·불러오기 등)마다 새로 만들면 누르는 도중 타일이 바뀌어 클릭이 사라짐 → 폴더마다 같은 화면을 다시 씀
+  toDOM() {
+    let d = charsDom.get(this.w);
+    if (!d) {
+      const body = el('div', { class: 'note-chars-body' });
+      d = el('div', { class: 'note-chars' }, el('div', { class: 'cm-trt-line note-chars-div' }, divEl('Characters', 'chars')), body);
+      charsDom.set(this.w, d); talk.charTiles(body, this.w);
+    }
+    return d;
+  }
+  destroy() {}
+  eq(o) { return o.w === this.w; }
+  ignoreEvent() { return true; } // 타일 누르기는 편집기가 받지 않음
+}
+const charsDeco = w => StateField.define({
+  create: st => Decoration.set([Decoration.widget({ widget: new CharsBlock(w), side: 1, block: true }).range(st.doc.length)]),
+  update: (d, tr) => tr.docChanged ? Decoration.set([Decoration.widget({ widget: new CharsBlock(w), side: 1, block: true }).range(tr.state.doc.length)]) : d,
+  provide: f => EditorView.decorations.from(f),
+});
 // 구분선을 누르면 시놉시스 끝으로
 const trtClick = EditorView.domEventHandlers({ mousedown(e, view) {
   const lineEl = e.target.closest?.('.cm-trt-line'); if (!lineEl) return false;
@@ -998,7 +1025,7 @@ function noteMiniEditor(label) {
     focus() { view.focus(); },
   };
 }
-function makeCmSeg(node, { treatment = false } = {}) {
+function makeCmSeg(node, { treatment = false, chars = null } = {}) {
   const host = el('div', { class: 'cm-host loading' });
   const seg = { id: node.id, el: host, timer: null, loaded: false, pending: false, single: true, view: null };
   const listener = EditorView.updateListener.of(u => {
@@ -1019,7 +1046,7 @@ function makeCmSeg(node, { treatment = false } = {}) {
   });
   // 곧은 따옴표는 둥근 따옴표로, 여는 기호(“ ‘ ( [ { < 「 『 …)는 닫는 짝까지 같이 (writing.js)
   // 순서 주의: 키 처리는 앞에 둔 것이 먼저 → 폴더 화면 키(trtKeys)가 짝 지우기·기본 단축키보다 먼저
-  const make = doc => EditorState.create({ doc, extensions: [repeatKeys, treatment ? [trtKeys, trtDeco, trtGuard, trtCaret, trtClick, imageExt] : typewriter, autoPairs, searchHL,
+  const make = doc => EditorState.create({ doc, extensions: [repeatKeys, treatment ? [trtKeys, trtDeco, trtGuard, trtCaret, trtClick, imageExt, chars ? charsDeco(chars) : []] : typewriter, autoPairs, searchHL,
     history(), drawSelection({ cursorBlinkRate: localStorage.getItem('writer.cursorBlink') === 'off' ? 0 : 1200 }), search({ top: true }), keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap]), flashField, EditorView.lineWrapping, cmTheme, listener, cmPhrases,
     EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', writingsuggestions: 'false' }),
   ] });
@@ -1176,7 +1203,7 @@ function openEditor() {
       el('div', { class: 'fh-meta', text: meta }));
     // 메모는 처음 쓸 때 만들어짐 (빈 폴더마다 파일이 생기지 않게)
     const note = store.noteOf(n.id);
-    const seg = makeCmSeg(note || { id: 'note-draft:' + n.id }, { treatment: true });
+    const seg = makeCmSeg(note || { id: 'note-draft:' + n.id }, { treatment: true, chars: !n.parentId ? n.id : null }); // 작품 폴더(맨 위 폴더)면 맨 아래 Characters
     seg.noteFor = n.id; seg.el.classList.add('folder-note');
     ui.segs = [seg];
     ed.replaceChildren(head, seg.el);
@@ -1279,7 +1306,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.13.10';
+const APP_VERSION = '1.14.0';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1419,7 +1446,6 @@ function setupPanels() {
   wireNotePanel(panelEl('synopsis'), 'writer.synFolded');
   wireNotePanel(panelEl('treatment'), 'writer.trtFolded');
   wireNotePanel(panelEl('talk'), 'writer.talkFolded');
-  wireNotePanel(panelEl('profile'), 'writer.profileFolded');
   $('#chat .panel-more').addEventListener('click', e => { e.stopPropagation(); openPanelMenu(e.currentTarget); });
   // 끌어서 놓은 직후의 클릭은 접기로 받지 않음
   $('#chat-fold').addEventListener('click', e => {
@@ -1429,7 +1455,7 @@ function setupPanels() {
   applyLayout();
 }
 // 탭 목록: 메모 구역(Synopsis, Treatment, 직접 만든 구역) 다음에 Talk, AI
-const panelNames = () => [...noteSections().map(x => [x.panel, x.label]), ['talk', 'Talk'], ['profile', 'Character Profile'], ['ai', 'AI']];
+const panelNames = () => [...noteSections().map(x => [x.panel, x.label]), ['talk', 'Talk'], ['ai', 'AI']];
 const panelIds = () => panelNames().map(x => x[0]);
 function wireNotePanel(p, key) {
   const fold = (f, user, init) => { p.classList.toggle('folded', f); p.querySelector('.caret').classList.toggle('open', !f); localStorage.setItem(key, f ? '1' : ''); if (!init) updateDocks({ user }); };
@@ -1492,7 +1518,7 @@ function openPanelMenu(btn) {
           const order = panelIds();
           ref = [...d.querySelectorAll(':scope > .panel')].find(q => order.indexOf(q.dataset.panel) > order.indexOf(id)) || null;
         }
-        d.insertBefore(p, ref || null); p.classList.remove('folded'); p.querySelector('.caret')?.classList.add('open'); if (id === 'synopsis') localStorage.setItem('writer.synFolded', ''); else if (id === 'treatment') localStorage.setItem('writer.trtFolded', ''); else if (id === 'talk') localStorage.setItem('writer.talkFolded', ''); else if (id === 'profile') localStorage.setItem('writer.profileFolded', ''); else if (id === 'ai') localStorage.setItem('writer.chatFolded', ''); else localStorage.setItem('writer.fold.' + id, ''); }
+        d.insertBefore(p, ref || null); p.classList.remove('folded'); p.querySelector('.caret')?.classList.add('open'); if (id === 'synopsis') localStorage.setItem('writer.synFolded', ''); else if (id === 'treatment') localStorage.setItem('writer.trtFolded', ''); else if (id === 'talk') localStorage.setItem('writer.talkFolded', ''); else if (id === 'ai') localStorage.setItem('writer.chatFolded', ''); else localStorage.setItem('writer.fold.' + id, ''); }
       updateDocks({ user: true }); synopsis.load();
     };
     return b;
@@ -2476,17 +2502,6 @@ var talk = initTalk({
     if (p.classList.contains('folded')) foldPanel.talk(false, true);
     updateDocks({ user: true });
     if (!rsideOpen() && p.parentElement.id === 'dock-right') setRside(true);
-  },
-  // 원고 분석이 처음 끝나면 Character Profile 탭을 Talk 아래에 한 번 꺼내 둠 (나중에 숨기면 다시 꺼내지 않음)
-  placeProfile: () => {
-    if (localStorage.getItem('writer.profilePlaced')) return;
-    localStorage.setItem('writer.profilePlaced', '1');
-    const p = panelEl('profile'), t = panelEl('talk');
-    if (p.parentElement.id !== 'panel-store') return;
-    const d = t.parentElement.id === 'panel-store' ? $('#dock-right') : t.parentElement;
-    d.insertBefore(p, t.parentElement === d ? t.nextElementSibling : null);
-    if (p.classList.contains('folded')) foldPanel.profile(false, true);
-    updateDocks({ user: true });
   },
 });
 migrateCharacters();

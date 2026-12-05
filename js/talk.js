@@ -580,7 +580,7 @@ export function initTalk(h) {
       const text = cleanSummary(summary, name);
       if (!text) throw new Error('정리한 내용이 비어 있어요.');
       const now = (await store.getText(c.id)).trim();
-      if (!now || saved.replace) await store.setText(c.id, text);
+      if (!now || saved.replace) await store.setText(c.id, keepAuthor(now, text));
       else await store.setText(c.id, `${now}\n\n— 원고에서 정리한 내용 —\n${text}`); // 그사이 직접 쓴 게 있으면 지우지 않고 뒤에 붙임
       localStorage.removeItem(scanKey(c.id));
       sync.soon(1000);
@@ -877,9 +877,9 @@ export function initTalk(h) {
           const notes = t.mode === 'merge' ? personNotes(t.p, freshTitles) : newNotes(t.p); // 새 인물·빈 Who is는 모든 메모로
           const early = !now && pre.has(t.p) ? await pre.get(t.p).catch(() => null) : null; // 미리 정리한 것 (실패했으면 다시)
           const text = early || (now
-            ? cleanSummary(await r.ask1(MERGE(t.c.title), `# 지금 정리\n${now}\n\n# 새 회차에서 모은 내용\n${notes}`, 6000), t.c.title)
+            ? cleanSummary(await r.ask1(MERGE(t.c.title), `# 지금 정리\n${stripAuthor(now)}\n\n# 새 회차에서 모은 내용\n${notes}`, 6000), t.c.title)
             : cleanSummary(await r.ask1(COMPOSE(t.c.title, t.c.gender), notes, 6000), t.c.title));
-          if (text) await store.setText(t.c.id, text);
+          if (text) await store.setText(t.c.id, keepAuthor(now, text)); // 대화에서 쌓인 '작가 설정'은 다시 정리해도 남김
           if (t.mode === 'merge') { const chat = await getChat(t.c); if (chat.messages.length) { chat.messages.push({ id: msgId(), from: 'sys', text: `이제 ‘${last}’까지 알아요`, at: new Date().toISOString() }); await putChat(t.c, chat); } }
           if (who?.id === t.c.id) { who.ed.value = await store.getText(t.c.id); }
         } catch (e) { if (e.name === 'AbortError') throw e; failedPeople.push(`${t.c.title}(${e.message || '오류'})`); } // 한 사람이 실패해도 나머지·줄거리는 끝까지
@@ -889,7 +889,6 @@ export function initTalk(h) {
       for (const c of scanLater) scanBook(c); // 분석에서 못 찾은 빈 인물: 그 이름으로 원고를 따로 읽어 정리 (Who is 위에 진행이 보임)
       if (failedPeople.length) anaWarn.set(w, (anaWarn.get(w) ? anaWarn.get(w) + ' ' : '') + `정리하지 못한 인물: ${failedPeople.join(', ')}. 그 인물 대화방의 Who is에서 ‘원고에서 정리하기’로 다시 할 수 있어요.`);
       sync.soon(1000);
-      h.placeProfile?.(); // 처음 분석이 끝나면 Character Profile 탭이 생김
     } catch (e) {
       state ||= ana.get(w); // 읽는 중에 멈췄으면 아직 state를 못 받았음
       if (e.name !== 'AbortError') anaErr.set(w, `원고 분석이 ${state?.phase === 'read' ? `${state.done}/${state.total}에서 ` : ''}멈췄어요. ${e.message || ''}`.trim());
@@ -932,46 +931,47 @@ export function initTalk(h) {
     return v ? el('div', {}, row, el('div', { class: 'talk-banner talk-list-banner bad', role: 'status' }, ...viewEls(v))) : row;
   }
   const upTo = p => (p.title.match(/ - (.+까지)의 줄거리$/) || [])[1] || p.title; // '연재 - 25화까지의 줄거리' → '25화까지'
-  /* ── Character Profile 탭: 작품 인물의 Who is를 카드로 이어 보기 (원본은 각 인물의 Who is 하나) ──
-     맨 위: 원고 분석 진행 · 줄거리 줄(분석 이어서). 그 아래 이름 칩(누르면 그 카드로), 인물 카드(중요도 순, 직접 추가한 인물은 뒤) */
-  const pBody = $('#profile-body');
-  let profT = 0, profSeq = 0;
+  /* ── 폴더 메모 맨 아래 Characters: 작품 인물을 얼굴·이름 타일로 (중요도 순, 직접 추가한 인물은 뒤)
+     맨 위에 줄거리 줄(분석 진행·분석 이어서). 타일을 누르면 팝업에서 Who is — Talk의 Who is와 같은 파일이라 여기서 고쳐도 됨 ── */
+  const tileHosts = new Set();
+  let profT = 0;
   const profileSoon = () => { clearTimeout(profT); profT = setTimeout(renderProfile, 250); };
-  const GLABEL = { he: '남', she: '여', they: '???' };
-  async function renderProfile() {
-    if (!pBody) return;
-    const seq = ++profSeq, w = workOf();
-    if (!w) { pBody.replaceChildren(el('p', { class: 'syn-empty', text: '작품 폴더 안의 문서를 열면 그 작품의 인물 프로필이 보여요.' })); return; }
-    const list = people(w).slice().sort((a, b) => (Number(a.rank) || 1e9) - (Number(b.rank) || 1e9) || (a.createdAt || 0) - (b.createdAt || 0));
+  const GLABEL = { he: '남', she: '여', they: '' };
+  const ranked = w => people(w).slice().sort((a, b) => (Number(a.rank) || 1e9) - (Number(b.rank) || 1e9) || (a.createdAt || 0) - (b.createdAt || 0));
+  function charTiles(host, w) { host._w = w; tileHosts.add(host); drawTiles(host); }
+  async function drawTiles(host) {
+    const w = host._w, list = ranked(w), seq = (host._seq = (host._seq || 0) + 1);
     const top = await findRow(w);
-    const cards = await Promise.all(list.map(async c => {
-      const t = (await store.getText(c.id)).trim();
-      const card = el('article', { class: 'prof-card', 'data-id': c.id });
-      const head = el('button', { type: 'button', class: 'prof-head', 'aria-label': `${c.title} ${whoLabel(c.gender)} 열기`, onclick: () => openWho(c.id) },
-        face(c, 34), el('span', { class: 'prof-name' }, el('b', { text: c.title }), el('span', { class: 'prof-sub', text: [c.full, GLABEL[c.gender] || '남'].filter(Boolean).join(' · ') })));
-      card.append(head);
-      if (!t) { card.append(el('p', { class: 'prof-none', text: '아직 정리가 없어요. 대화방의 ' + whoLabel(c.gender) + '에서 정리할 수 있어요.' })); return card; }
-      let sec = null;
-      for (const raw of t.split('\n')) {
-        const line = raw.trim(); if (!line) continue;
-        const headName = line.replace(/[:：]$/, '');
-        if (HEADS.includes(headName)) { sec = el('div', { class: 'prof-sec' }, el('div', { class: 'prof-label', text: headName })); card.append(sec); continue; }
-        if (!sec) { sec = el('div', { class: 'prof-sec' }); card.append(sec); }
-        if (/^대표 대사\s*[:：]?$/.test(line)) { sec.append(el('div', { class: 'prof-sublabel', text: '대표 대사' })); continue; }
-        sec.append(el('div', { class: 'prof-line' + (/^[-•]\s*["“]/.test(line) ? ' quote' : ''), text: line.replace(/^[-•]\s*/, '') }));
-      }
-      return card;
-    }));
-    if (seq !== profSeq) return;
-    const keep = pBody.scrollTop;
-    const kids = [top];
-    if (list.length > 1) kids.push(el('div', { class: 'prof-chips', role: 'navigation', 'aria-label': '인물로 이동' },
-      ...list.map(c => el('button', { type: 'button', class: 'talk-chip', text: c.title, onclick: () => { const k = pBody.querySelector(`.prof-card[data-id="${c.id}"]`); if (k) pBody.scrollTo({ top: k.offsetTop - pBody.offsetTop - 6, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); } }))));
-    if (!list.length) kids.push(el('p', { class: 'syn-empty', text: '아직 인물이 없어요. Talk의 + → 인물 추가에서 직접 추가하거나 ‘캐릭터 자동 추가’로 원고에서 찾을 수 있어요.' }));
-    kids.push(...cards);
-    pBody.replaceChildren(...kids.filter(Boolean));
-    pBody.scrollTop = keep;
-    if (plotOf(w) && !localStorage.getItem('writer.profilePlaced')) h.placeProfile?.(); // 다른 기기에서 분석한 작품이어도 한 번 꺼내 둠
+    if (seq !== host._seq) return;
+    const box = host.closest('.note-chars'); if (box) box.hidden = !list.length && !top;
+    host.replaceChildren(...[top, list.length ? el('div', { class: 'ch-grid' }, ...list.map(c =>
+      el('button', { type: 'button', class: 'ch-tile', 'aria-label': `${c.title} ${whoLabel(c.gender)} 보기`, onclick: () => whoPopup(c.id) },
+        face(c, 56), el('span', { class: 'ch-name', text: c.title }), c.full ? el('span', { class: 'ch-full', text: c.full }) : null))) : null].filter(Boolean));
+  }
+  function renderProfile() { for (const t of tileHosts) drawTiles(t); } // 화면을 폴더마다 다시 쓰므로 떨어져 있어도 그려 둠
+  // 타일 팝업: 얼굴·이름 + Who is 편집 (바깥을 누르면 닫힘). '대화하기'는 Talk 대화방으로
+  async function whoPopup(id) {
+    const c = store.get(id); if (!c) return;
+    const ed = noteMiniEditor(`${c.title} 정리`);
+    ed.value = await store.getText(id);
+    let t = 0;
+    const save = async () => {
+      clearTimeout(t); const v = ed.value;
+      if (v === await store.getText(id)) return;
+      await store.setText(id, v); sync.soon(1500);
+      if (who?.id === id && who.ed.value !== v) who.ed.value = v; // Talk에 같은 인물 Who is가 열려 있으면 바로 맞춤
+    };
+    ed.addEventListener('input', () => { clearTimeout(t); t = setTimeout(save, 700); });
+    const dlg = $('#modal'); dlg.classList.add('ch-pop');
+    const go = await h.modal(done => [
+      el('div', { class: 'ch-pop-head' }, face(c, 48),
+        el('div', { class: 'ch-pop-name' }, el('h3', { text: c.title }), el('span', { class: 'ch-pop-sub', text: [c.full, GLABEL[c.gender]].filter(Boolean).join(' · ') || whoLabel(c.gender) })),
+        el('button', { type: 'button', class: 'inline-ok ch-pop-talk', text: '대화하기', onclick: () => done('talk') })),
+      el('div', { class: 'ch-pop-ed' }, ed.dom)]);
+    dlg.classList.remove('ch-pop');
+    await save();
+    renderProfile();
+    if (go === 'talk') { h.showPanel?.(); openRoom(id); }
   }
   // 프로필 카드 이름을 누르면 Talk에서 그 인물의 Who is
   async function openWho(id) {
@@ -1098,6 +1098,60 @@ export function initTalk(h) {
     chat.messages.push({ id: msgId(), from: 'me', text, at: new Date().toISOString() });
     await putChat(c, chat);
     reply(c);
+    learn(c, text).catch(() => {}); // 답과 따로: 말한 내용 중 Who is에 없는 설정은 Who is에, 앞으로의 전개는 '작가 설정'에
+  }
+
+  /* ── 대화에서 알려 준 설정을 Who is에 ──
+     - Who is에 없는 설정(가족·과거·습관·관계 등) → 알맞은 항목 맨 아래에 한 줄 (인물은 대화에서 '그래?' 하고 되물음)
+     - Who is와 부딪히는 말 → 적지 않음 (인물은 Who is대로 바로잡음)
+     - 앞으로의 전개·계획 → Who is 맨 아래 '작가 설정'에 쌓음 (인물에게는 보내지 않음: 아직 일어나지 않은 일) */
+  const AUTHOR = '작가 설정';
+  const LEARN = name => [
+    `소설 인물 ‘${name}’의 정리 파일과, 작가가 ${name}에게 메신저로 보낸 말 하나를 준다. 그 말에서 정리 파일에 적을 것만 골라낸다.`,
+    `- 작가가 ${name}에 대해 사실로 말한 설정(가족, 과거, 겪은 일, 습관, 취향, 외모, 관계 등) 중 정리 파일에 없는 것 → "추가 | 항목 | 내용". 항목은 기본, 외모, 성격, 말투, 관계, 겪은 일, 속마음·비밀 중 하나.`,
+    `- 정리 파일 내용과 부딪히는 말(예: 정리엔 오빠만 있는데 언니가 있다고 함)은 적지 않는다.`,
+    `- 앞으로 일어날 전개·계획(예: "너 나중에 ~하게 될 거야", "다음 화에서 ~한다") → "작가 | 내용".`,
+    `- 질문, 농담, 가정("만약 ~라면"), 감상, 이미 정리에 있는 내용, 작가 자신에 대한 이야기는 적지 않는다.`,
+    `- 내용은 "- "로 시작하는 짧은 한 문장, 정리 파일 문체(~다)로. 없으면 "없음" 한 단어만.`,
+  ].join('\n');
+  const authorBlock = t => { const L = (t || '').split('\n'), i = L.findIndex(l => l.trim().replace(/[:：]$/, '') === AUTHOR); return i < 0 ? '' : L.slice(i).join('\n').trim(); };
+  const keepAuthor = (old, t) => { const b = authorBlock(old); return b && !authorBlock(t) ? `${t.trim()}\n\n${b}` : t; };
+  const stripAuthor = t => { const i = t.split('\n').findIndex(l => l.trim().replace(/[:：]$/, '') === AUTHOR); return i < 0 ? t : t.split('\n').slice(0, i).join('\n').trim(); };
+  function addLines(text, sec, lines) {
+    const L = text.split('\n'), isHead = l => HEADS.includes(l.trim().replace(/[:：]$/, '')) || l.trim().replace(/[:：]$/, '') === AUTHOR;
+    let i = L.findIndex(l => l.trim().replace(/[:：]$/, '') === sec);
+    if (i < 0) { // 항목이 없으면 새로 (작가 설정은 늘 맨 아래, 다른 항목은 작가 설정 위)
+      const a = sec === AUTHOR ? -1 : L.findIndex(l => l.trim().replace(/[:：]$/, '') === AUTHOR);
+      const block = ['', sec, ...lines];
+      if (a < 0) return (text.trim() ? text.replace(/\s+$/, '') + '\n' : '') + block.join('\n').replace(/^\n/, text.trim() ? '\n' : '');
+      L.splice(a, 0, ...block.slice(1), ''); return L.join('\n');
+    }
+    let j = i + 1; while (j < L.length && !isHead(L[j])) j++;
+    while (j > i + 1 && !L[j - 1].trim()) j--; // 항목 끝의 빈 줄 앞에
+    L.splice(j, 0, ...lines); return L.join('\n');
+  }
+  async function learn(c, said) {
+    const who0 = (await store.getText(c.id)).trim();
+    let out = '';
+    await stream([{ type: 'text', text: LEARN(c.title) }], [{ role: 'user', content: `# ${c.title} 정리\n${stripAuthor(who0) || '(비어 있음)'}\n\n# 작가가 보낸 말\n${said}` }],
+      undefined, t => { out += t; }, 600, ANA_MODEL, true);
+    const add = [], plan = [];
+    for (const raw of out.split('\n')) {
+      const p = raw.split('|').map(x => x.trim());
+      const line = v => (v.startsWith('-') ? v : '- ' + v);
+      if (p[0] === '추가' && p.length >= 3 && p[2]) add.push({ sec: HEADS.includes(p[1]) ? p[1] : '기본', line: line(p.slice(2).join(' | ')) });
+      else if (p[0] === '작가' && p[1]) plan.push(line(p.slice(1).join(' | ')));
+    }
+    if (!add.length && !plan.length) return;
+    let t = await store.getText(c.id); // 그사이 고쳤을 수 있으니 다시 읽음
+    for (const sec of [...new Set(add.map(a => a.sec))]) t = addLines(t, sec, add.filter(a => a.sec === sec).map(a => a.line));
+    if (plan.length) t = addLines(t, AUTHOR, plan);
+    await store.setText(c.id, t); sync.soon(1500);
+    if (who?.id === c.id) who.ed.value = t; // 열려 있는 Who is도 바로
+    const chat = await getChat(c);
+    const note = [add.length ? `${whoLabel(c.gender)}에 적었어요: ${add.map(a => a.line.replace(/^-\s*/, '')).join(' / ')}` : '', plan.length ? `작가 설정에 적었어요: ${plan.map(l => l.replace(/^-\s*/, '')).join(' / ')}` : ''].filter(Boolean);
+    note.forEach(n => chat.messages.push({ id: msgId(), from: 'sys', text: n, at: new Date().toISOString() }));
+    await putChat(c, chat); refresh(c); renderProfile();
   }
 
   async function bookText(c) {
@@ -1113,7 +1167,7 @@ export function initTalk(h) {
   }
 
   async function system(c, chat) {
-    const whoText = (await store.getText(c.id)).trim();
+    const whoText = stripAuthor((await store.getText(c.id)).trim()); // '작가 설정'(앞으로의 전개)은 인물이 모름
     const book = await bookText(c);
     const name = c.title;
     // 작품 줄거리: 인물이 아는 범위를 넘지 않을 때만 (줄거리 끝 ≤ 인물의 참고 원고 끝)
@@ -1133,6 +1187,9 @@ export function initTalk(h) {
       `- 근거는 아래 ‘${name} 정리’${plotText ? '와 ‘작품 줄거리’' : ''}와 ‘원고’다. 원고에 나온 일은 ${name}이 직접 겪었거나 아는 만큼 기억한다. ${name}이(가) 그 자리에 없었거나 몰랐을 일(다른 인물의 비밀 등)은 모르는 것으로 한다.`,
       book.last && !book.all ? `- ${name}은(는) 원고 ‘${book.last}’까지의 일만 안다. 그 뒤의 일은 모른다.` : '',
       `- 이미 있었던 일 중 자료에 없는 것(과거사·가족·비밀 같은 큰 설정)은 새로 지어내 못 박지 않는다. 그럴 땐 "잘 모르겠어", "기억 안 나"처럼 솔직하게 말한다.`,
+      `- 상대가 ${name}에 대해 정리에 없는 사실(가족, 과거, 습관 같은 것)을 말하면 처음 듣는 듯 ${name}의 말투로 가볍게 되묻는다. 예: "잠깐, 내가 동생이 있어? 그래?" 그다음부터는 그 사실을 받아들이고 이어서 대답한다.`,
+      `- 상대가 한 말이 정리와 부딪히면 정리를 따르고 ${name}의 말투로 바로잡는다. 예: 정리에 오빠만 있는데 언니가 있지 않냐고 하면 "언니는 없고 오빠가 있었어."`,
+      `- 상대가 앞으로 ${name}에게 일어날 일을 말하면 아직 일어나지 않은 일로 받아들인다. 이미 겪은 것처럼 말하지 않는다.`,
       // 앞일: 줄거리 요약 말고, 인물로서 예상하고 가정하기
       `- 앞으로 일어날 일, 누가 어떻게 나올지, 어떻게 될 것 같은지 물으면 지난 줄거리를 되짚지 말고 ${name}으로서 예상을 말한다. 성격상 확신이 없으면 "잘 모르겠어"라고 해도 되지만 거기서 끝내지 않는다. 가능성을 하나 콕 집어 "만약 ~라면 ~할 것 같아"처럼 구체적으로 가정하고, 그때 ${name}의 마음(기대, 걱정, 하고 싶은 말이나 행동)까지 말한다. 이쪽저쪽 가능성을 다 늘어놓지 말고 하나를 고른다.`,
       `- 앞일에 대한 예상, 바람, 걱정, 가정, 상상은 지어내도 되는 영역이다. ${name}의 성격과 지금 처지에서 나올 법한 생각을 자유롭게 말한다.`,
@@ -1291,6 +1348,7 @@ export function initTalk(h) {
 
   render(); renderProfile();
   return {
+    charTiles,
     // 앱을 열 때: 지난번 분석이 도중에 끊겼으면 이어서
     resume() {
       let j = null; try { j = JSON.parse(localStorage.getItem(RESUME_KEY) || 'null'); } catch {}
