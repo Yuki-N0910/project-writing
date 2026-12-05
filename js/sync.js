@@ -4,6 +4,7 @@ import { images } from './images.js';
 import { store, uid, countChars, deviceName } from './store.js';
 import { db } from './db.js';
 import { drive, AuthError } from './drive.js';
+import { mergeLog } from './writing.js';
 
 let running = null;
 let again = false;
@@ -157,7 +158,10 @@ async function syncIcon(rootId) {
 }
 
 // 기기 사이에 공유할 설정(GitHub 읽기 토큰 등): 드라이브 프로젝트 폴더의 '앱 설정.json'
-const SHARED = ['writer.ghToken', 'writer.apiKey', 'writer.panels', 'writer.noteSections']; // 드라이브 '앱 설정.json'으로 모든 기기에 공유 (탭 배치 포함)
+const SHARED = ['writer.ghToken', 'writer.apiKey', 'writer.panels', 'writer.noteSections', 'writer.goals', 'writer.writeLog']; // 드라이브 '앱 설정.json'으로 모든 기기에 공유 (탭 배치·작품별 목표·집필 기록 포함)
+const KEEP_LOCAL = new Set(['writer.panels', 'writer.noteSections', 'writer.goals', 'writer.writeLog']); // 드라이브 파일에 아직 없으면 이 기기 값을 지우지 않음
+// 집필 기록은 기기마다 따로 쌓이므로 덮지 않고 합침 (그날 처음 값은 이른 것, 마지막 값은 늦은 것)
+const MERGE = { 'writer.writeLog': (a, b) => { try { return JSON.stringify(mergeLog(JSON.parse(a || '{}'), JSON.parse(b || '{}'))); } catch { return b || a; } } };
 async function syncSettings(rootId) {
   const remote = await drive.findRole('settings');
   if (localStorage.getItem('writer.settingsPending')) {
@@ -165,7 +169,7 @@ async function syncSettings(rootId) {
     const snap = {}; for (const k of SHARED) snap[k] = localStorage.getItem(k); // 올리는 동안 또 바뀌면 그 값은 지키고 다음에 다시 올림
     let data = {};
     if (remote) { try { data = JSON.parse(await drive.download(remote.id)) || {}; } catch {} }
-    for (const k of SHARED) { const v = localStorage.getItem(k); if (v) data[k] = v; else if (localStorage.getItem('writer.cleared.' + k)) delete data[k]; }
+    for (const k of SHARED) { const v = localStorage.getItem(k); if (v) data[k] = MERGE[k] ? MERGE[k](data[k], v) : v; else if (localStorage.getItem('writer.cleared.' + k)) delete data[k]; }
     const json = JSON.stringify(data, null, 2);
     const dataUrl = 'data:application/json;base64,' + btoa(unescape(encodeURIComponent(json)));
     const r = await drive.uploadImage({ id: remote?.id, name: '앱 설정.json', parent: rootId, props: { writerRole: 'settings' }, dataUrl });
@@ -183,7 +187,7 @@ async function syncSettings(rootId) {
   try {
     const data = JSON.parse(await drive.download(remote.id));
     if (localStorage.getItem('writer.settingsPending')) return; // 받는 사이 이 기기에서 바꿨으면 이 기기 것을 다음에 올림
-    for (const k of SHARED) { if (data[k]) localStorage.setItem(k, data[k]); else if (k !== 'writer.panels' && k !== 'writer.noteSections') localStorage.removeItem(k); } // 배치가 아직 없는 파일이면 이 기기 배치 유지
+    for (const k of SHARED) { if (data[k]) localStorage.setItem(k, MERGE[k] ? MERGE[k](localStorage.getItem(k), data[k]) : data[k]); else if (!KEEP_LOCAL.has(k)) localStorage.removeItem(k); } // 배치·목표가 아직 없는 파일이면 이 기기 값 유지
     localStorage.setItem('writer.settingsRemoteVersion', remote.version);
     store.notify('settings');
   } catch {}

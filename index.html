@@ -20,11 +20,14 @@
   <aside id="sidebar">
     <div class="side-head">
       <span class="side-label" id="project-name" title="눌러서 이름 바꾸기">원고</span>
+      <button id="btn-search" class="icon" title="작품에서 찾기·바꾸기 (⇧⌘F)" aria-label="작품에서 찾기·바꾸기" aria-pressed="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8.75" cy="8.75" r="5.25"/><path d="m12.6 12.6 4.4 4.4"/></svg></button>
       <button id="btn-new-folder" class="icon" title="새 폴더 (⇧⌘N)" aria-label="새 폴더"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6c0-.9.7-1.7 1.7-1.7h3.4l1.7 1.9h6.5c.9 0 1.7.7 1.7 1.7v6.6c0 .9-.8 1.7-1.7 1.7H4.2c-1 0-1.7-.8-1.7-1.7z"/><path d="M10 9v4.5M7.75 11.25h4.5"/></svg></button>
       <button id="btn-side-close" class="icon pane-btn" title="왼쪽 사이드바 (⌘\)" aria-label="왼쪽 사이드바 닫기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path class="pane-fill" d="M5 3.5h3v13H5a2.5 2.5 0 0 1-2.5-2.5V6A2.5 2.5 0 0 1 5 3.5z"/><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M8 3.5v13"/></svg></button>
       <button id="btn-rside-toggle" class="icon pane-btn" title="오른쪽 사이드바 (⇧⌘\)" aria-label="오른쪽 사이드바 열기·닫기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path class="pane-fill" d="M12 3.5h3a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5h-3z"/><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M12 3.5v13"/></svg></button>
     </div>
     <div id="tree" role="tree" tabindex="0" aria-label="원고 목록"></div>
+    <!-- 찾기·바꾸기: 돋보기를 누르면 목록 자리에 (작품 = 맨 위 폴더, 그 안의 폴더·메모까지) -->
+    <div id="search-pane" hidden></div>
     <!-- 왼쪽 탭 자리: 탭(Synopsis·AI)을 끌어 오면 목록 아래에 놓임 -->
     <div class="resizer h" id="rz-chat" role="separator" aria-orientation="horizontal" aria-label="목록과 탭 크기 조절"></div>
     <div class="dock" id="dock-left"></div>
@@ -55,6 +58,7 @@
       <span id="save-state" hidden></span>
       <button id="sync-chip" class="chip" title="동기화"></button>
       <input id="title" placeholder="제목" autocomplete="off" spellcheck="false" aria-label="문서 제목">
+      <button id="goal" class="chip goal" type="button" hidden aria-label="오늘 쓴 양과 목표"></button>
       <span id="count-total"></span>
       <span id="count-doc"></span>
       <button id="btn-settings" class="icon" title="설정" aria-label="설정"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>

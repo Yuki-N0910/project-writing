@@ -4,6 +4,7 @@ import { drive, redirectUri } from './drive.js';
 import { initChat, chatPrefs, MODELS } from './chat.js';
 import { readScrivener } from './scriv.js';
 import { images, IMG_RE } from './images.js';
+import { autoPairs, curlyQuote, replaceAt, findAll, localDay } from './writing.js';
 import { EditorView, EditorState, StateField, StateEffect, Transaction, Decoration, WidgetType, keymap, drawSelection, history, historyKeymap, defaultKeymap, search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches } from './vendor-cm.js';
 
 // 이 앱의 구글 OAuth 클라이언트 ID (공개돼도 되는 값). 기기마다 붙여넣지 않아도 되게 기본값으로 넣어둠.
@@ -670,6 +671,26 @@ function flashRemote(seg, from, to) {
   chip.onclick = () => { chip.hidden = true; v.dispatch({ effects: [EditorView.scrollIntoView(from, { y: 'center' }), flashAdd.of([{ from, to: Math.min(to, v.state.doc.length) }])] }); clearTimeout(flashTimer); flashTimer = setTimeout(() => v.dispatch({ effects: flashClear.of(null) }), 1800); };
   clearTimeout(offTimer); offTimer = setTimeout(() => { chip.hidden = true; }, 8000);
 }
+// 타자기 스크롤: 치는 줄을 늘 화면 가운데에 (설정 > 화면 > 편집). 마우스로 누른 곳으로는 튀지 않음
+const typewriter = EditorState.transactionExtender.of(tr => {
+  if (!document.body.classList.contains('typewriter') || (!tr.docChanged && !tr.selection)) return null;
+  const byKeys = ['input', 'delete', 'undo', 'redo'].some(t => tr.isUserEvent(t)) || (tr.isUserEvent('select') && !tr.isUserEvent('select.pointer'));
+  return byKeys ? { effects: EditorView.scrollIntoView(tr.newSelection.main.head, { y: 'center' }) } : null;
+});
+// 작품에서 찾기: 열린 문서 안의 찾은 말에 옅은 칠
+const setFindHL = StateEffect.define();
+const findMarkDeco = Decoration.mark({ class: 'cm-find-hit' });
+const buildFindHL = (doc, q) => { if (!q) return Decoration.none; const t = doc.toString(); return Decoration.set(findAll(t, q).slice(0, 3000).map(i => findMarkDeco.range(i, i + q.length))); };
+const searchHL = StateField.define({
+  create: st => ({ q: find.q, deco: buildFindHL(st.doc, find.q) }),
+  update(v, tr) {
+    let q = v.q; for (const e of tr.effects) if (e.is(setFindHL)) q = e.value;
+    return q === v.q && !tr.docChanged ? v : { q, deco: buildFindHL(tr.state.doc, q) };
+  },
+  provide: f => EditorView.decorations.from(f, v => v.deco),
+});
+var find = { q: '', open: false }; // 찾기 화면 상태 (아래 '작품에서 찾기·바꾸기')
+
 // 폴더 메모 = 시놉시스 + ('-- 트리트먼트' 줄) + 트리트먼트 + ('-- 이름' 줄) + 직접 만든 구역 …
 // 구역 목록은 모든 폴더·기기에 공통 (드라이브 '앱 설정.json'). 빈 구역은 파일에 구분 줄도 남기지 않음
 const TRT_MARK = '-- 트리트먼트';
@@ -960,7 +981,7 @@ function openLightbox(view, id) {
 function noteMiniEditor(label) {
   const on = { input: [], blur: [] }; let setting = false;
   const view = new EditorView({ parent: el('div'), state: EditorState.create({ doc: '', extensions: [
-    EditorView.lineWrapping, trtKeys, history(), keymap.of([...historyKeymap, ...defaultKeymap]), imageExt,
+    EditorView.lineWrapping, trtKeys, autoPairs, history(), keymap.of([...historyKeymap, ...defaultKeymap]), imageExt,
     EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'false' }),
     EditorView.editorAttributes.of({ class: 'note-mini' }), // 편집기가 class를 다시 쓰므로 이렇게 붙여야 유지됨
     EditorView.updateListener.of(u => { if (u.docChanged && !setting) on.input.forEach(f => f()); if (u.focusChanged && !u.view.hasFocus) on.blur.forEach(f => f()); }),
@@ -990,21 +1011,14 @@ function makeCmSeg(node, { treatment = false } = {}) {
       e.preventDefault();
       // 길게 눌러 반복되는 따옴표도 둥근 따옴표로
       let ch = e.key;
-      if (ch === '"' || ch === "'") { const from = view.state.selection.main.from; const prev = from > 0 ? view.state.sliceDoc(from - 1, from) : ''; const open = !prev || /[\s(\[{<“‘「『—–-]/.test(prev); ch = ch === '"' ? (open ? '“' : '”') : (open ? '‘' : '’'); }
+      if (ch === '"' || ch === "'") { const from = view.state.selection.main.from; ch = curlyQuote(ch, from > 0 ? view.state.sliceDoc(from - 1, from) : ''); }
       view.dispatch({ ...view.state.replaceSelection(ch), scrollIntoView: true, userEvent: 'input.type' });
       return true;
     },
   });
-  // 곧은 따옴표(" ')를 둥근 따옴표로: 앞이 줄 처음·공백·여는 괄호면 여는 것(“ ‘), 아니면 닫는 것(” ’)
-  const smartQuotes = EditorView.inputHandler.of((view, from, to, text) => {
-    if (text !== '"' && text !== "'") return false;
-    const prev = from > 0 ? view.state.sliceDoc(from - 1, from) : '';
-    const open = !prev || /[\s(\[{<“‘「『—–-]/.test(prev);
-    const q = text === '"' ? (open ? '“' : '”') : (open ? '‘' : '’');
-    view.dispatch({ changes: { from, to, insert: q }, selection: { anchor: from + 1 }, scrollIntoView: true, userEvent: 'input.type' });
-    return true;
-  });
-  const make = doc => EditorState.create({ doc, extensions: [repeatKeys, smartQuotes, treatment ? [trtKeys, trtDeco, trtGuard, trtCaret, trtClick, imageExt] : [],
+  // 곧은 따옴표는 둥근 따옴표로, 여는 기호(“ ‘ ( [ { < 「 『 …)는 닫는 짝까지 같이 (writing.js)
+  // 순서 주의: 키 처리는 앞에 둔 것이 먼저 → 폴더 화면 키(trtKeys)가 짝 지우기·기본 단축키보다 먼저
+  const make = doc => EditorState.create({ doc, extensions: [repeatKeys, treatment ? [trtKeys, trtDeco, trtGuard, trtCaret, trtClick, imageExt] : typewriter, autoPairs, searchHL,
     history(), drawSelection({ cursorBlinkRate: localStorage.getItem('writer.cursorBlink') === 'off' ? 0 : 1200 }), search({ top: true }), keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap]), flashField, EditorView.lineWrapping, cmTheme, listener, cmPhrases,
     EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', writingsuggestions: 'false' }),
   ] });
@@ -1209,8 +1223,10 @@ function updateCounts() {
     const seg = ui.focused || (ui.segs.length === 1 ? ui.segs[0] : null);
     if (seg && seg.loaded && !seg.noteFor) {
       const c = countChars(seg.get());
-      $('#count-doc').textContent = `${fmt(c.withSpaces)}자 (공백 제외 ${fmt(c.noSpaces)}자)`;
+      const target = goalsOf(workOf(seg.id))?.doc; // 회차 목표가 있으면 '3,200 / 5,000자'
+      $('#count-doc').replaceChildren(target ? `${fmt(c.withSpaces)} / ${fmt(target)}자` : `${fmt(c.withSpaces)}자`, el('span', { class: 'cnt-sub', text: ` (공백 제외 ${fmt(c.noSpaces)}자)` })); // 좁은 화면에선 괄호 부분 숨김
     } else $('#count-doc').textContent = '';
+    renderGoal();
     const n = store.get(ui.selected);
     $('#count-total').textContent = n && n.type === 'folder' ? `폴더 전체 ${fmt(store.folderChars(n.id))}자` : '';
   }, 250);
@@ -1227,7 +1243,7 @@ store.on(async (kind, id) => {
   }
   if (kind === 'chats') { chat?.reload(); return; }
   if (kind === 'icon') { const c = localStorage.getItem('writer.iconCustom'); if (c && !iconList().includes(c)) saveIconList([...iconList(), c]); applyIcon(); return; }
-  if (kind === 'settings') { deployEtag = null; checkDeploy(); chat?.render(); noteSectionsChanged(); applyLayout(); synopsis.load(); return; }
+  if (kind === 'settings') { updateCounts(); deployEtag = null; checkDeploy(); chat?.render(); noteSectionsChanged(); applyLayout(); synopsis.load(); return; }
   if (kind === 'project') { if (!projectName.isContentEditable) projectName.textContent = localStorage.getItem('writer.projectName') || '원고'; return; }
   if (kind === 'remote' || kind === 'note-saved') synopsis.refresh(); // 오른쪽 시놉시스도 최신으로
   if (kind !== 'remote') return;
@@ -1259,7 +1275,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.4.6';
+const APP_VERSION = '1.5.0';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1852,6 +1868,10 @@ async function openSettings() {
   // 선택 상자 대신 눌러 고르는 묶음 (아이폰·아이패드 사파리는 한 화면에 선택 상자가 여럿이면 값이 안 바뀌는 버그가 있음)
   const lh = segButtons(['1.6', '1.85', '2.1', '2.4'].map(v => [v, v]), localStorage.getItem('writer.lineHeight') || '1.85', v => applyPrefs({ lineHeight: v }));
   const dim = segButtons([['0', '기본'], ['1', '흐리게']], localStorage.getItem('writer.textDim') || '0', v => { localStorage.setItem('writer.textDim', v); applyPrefs(); });
+  const tw = segButtons([['on', '켜기'], ['off', '끄기']], localStorage.getItem('writer.typewriter') || 'off', v => {
+    localStorage.setItem('writer.typewriter', v); applyPrefs();
+    const sv = ui.segs[0]?.view; if (v === 'on' && sv) sv.dispatch({ effects: EditorView.scrollIntoView(sv.state.selection.main.head, { y: 'center' }) });
+  });
   const blink = segButtons([['on', '켜기'], ['off', '끄기']], localStorage.getItem('writer.cursorBlink') || 'on', v => { localStorage.setItem('writer.cursorBlink', v); openEditor(); });
   const idle = segButtons([['1000', '1초'], ['2000', '2초'], ['3000', '3초'], ['5000', '5초']], localStorage.getItem('writer.syncIdle') || '2000',
     v => localStorage.setItem('writer.syncIdle', v));
@@ -1887,7 +1907,7 @@ async function openSettings() {
     { id: 'view', title: '화면', sub: '테마 · 글자 · 본문 폭 · 앱 아이콘', icon: ICON_SET_VIEW, build: () => [
       group('테마', themeButtons()),
       group('글자', row('글자 크기', size, sizeVal), row('줄 간격', lh), row('글자 밝기', dim)),
-      group('편집', row('본문 폭', widthRange, widthVal), row('커서 깜빡임', blink)),
+      group('편집', row('본문 폭', widthRange, widthVal), row('커서 깜빡임', blink), row('타자기 스크롤', tw), el('p', { class: 'set-desc', text: '쓰고 있는 줄을 늘 화면 가운데에 둬요.' })),
       group('앱 아이콘', iconPicker()),
     ] },
     { id: 'ai', title: 'AI', sub: '모델 · AI 지침', icon: ICON_SET_AI, build: done => [
@@ -2278,6 +2298,7 @@ function applyPrefs({ fontSize, lineHeight } = {}) {
   document.documentElement.style.setProperty('--font-size', (localStorage.getItem('writer.fontSize') || '18') + 'px');
   document.documentElement.style.setProperty('--line-height', localStorage.getItem('writer.lineHeight') || '1.85');
   document.documentElement.toggleAttribute('data-dim', localStorage.getItem('writer.textDim') === '1'); // 글자 밝기: 흐리게
+  document.body.classList.toggle('typewriter', localStorage.getItem('writer.typewriter') === 'on'); // 타자기 스크롤
   ui.segs.forEach(s => { if (!s.single && s.loaded) resize(s); });
 }
 
@@ -2592,7 +2613,7 @@ addEventListener('keydown', e => {
       case 'Equal': e.preventDefault(); setFontSize(Number(localStorage.getItem('writer.fontSize') || 18) + 1); return; // ⌘+ 글자 크게
       case 'Minus': e.preventDefault(); setFontSize(Number(localStorage.getItem('writer.fontSize') || 18) - 1); return; // ⌘- 글자 작게
       case 'Digit0': e.preventDefault(); setFontSize(18); return;                            // ⌘0 기본 크기
-      case 'KeyF': if (!typing) { const seg = ui.segs[0]; if (seg?.view) { e.preventDefault(); seg.view.focus(); openSearchPanel(seg.view); } } return; // ⌘F 찾기
+      case 'KeyF': if (e.shiftKey) { e.preventDefault(); toggleFind(); return; } if (!typing) { const seg = ui.segs[0]; if (seg?.view) { e.preventDefault(); seg.view.focus(); openSearchPanel(seg.view); } } return; // ⌘F 찾기
       case 'Backspace': if (inTree && ui.selected) { e.preventDefault(); trashSelected(); } return; // ⌘⌫ 휴지통으로
       case 'KeyZ':
         // 편집기 밖에서 ⌘Z: 방금 지운 탭이 있으면 그것부터 되돌림
@@ -2615,11 +2636,285 @@ addEventListener('keydown', e => {
   }
 }, true);
 
+/* ───────────── 작품 (맨 위 폴더) ───────────── */
+// 작품 = 목록 맨 위의 폴더. 그 안의 폴더·문서·메모는 모두 같은 작품(같은 세계관)
+function workOf(id) {
+  let n = store.get(id); if (!n || n.deleted) return null;
+  while (n.parentId) { const p = store.get(n.parentId); if (!p) break; n = p; }
+  return n.type === 'folder' && !n.note ? n.id : null;
+}
+const worksList = () => store.children(null).filter(n => n.type === 'folder');
+
+/* ───────────── 작품에서 찾기·바꾸기 (⇧⌘F) ─────────────
+   사이드바 목록 자리에 열림. 본문과 폴더 메모까지 찾고, 바꿀 때 뒤에 붙은 조사도 맞춤 (루시아는 → 루시안은).
+   결과마다 체크를 풀면 그 자리는 안 바꿈. 바꾼 뒤엔 '되돌리기'로 한 번에 되돌림 */
+const ICON_HIT = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 8.4 2.6 2.6L12 5.4"/></svg>';
+Object.assign(find, { scope: undefined, repl: '', results: [], skip: new Set(), undo: [], token: 0, timer: null, note: '' });
+const pane = $('#search-pane');
+const fScope = el('button', { type: 'button', class: 'sp-scope', 'aria-label': '찾을 범위' });
+const fFind = el('input', { type: 'search', class: 'sp-input', placeholder: '찾기', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', enterkeyhint: 'search', 'aria-label': '찾을 말' });
+const fRepl = el('input', { type: 'text', class: 'sp-input', placeholder: '바꿀 말', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': '바꿀 말' });
+const fSum = el('div', { class: 'sp-sum', 'aria-live': 'polite' });
+const fGo = el('button', { type: 'button', class: 'sp-go' });
+const fList = el('div', { class: 'sp-list', role: 'list' });
+pane.append(el('div', { class: 'sp-head' }, fScope, fFind, fRepl, el('div', { class: 'sp-bar' }, fSum, fGo)), fList);
+
+const scopeName = () => find.scope ? store.get(find.scope)?.title || '작품' : '전체 원고';
+function drawScope() { fScope.replaceChildren(el('span', { text: scopeName() }), svgEl(SVG.chev, 'sp-chev')); }
+fScope.onclick = () => openMenu(fScope, [
+  ...worksList().map(w => ({ label: w.title, run: () => { find.scope = w.id; drawScope(); runFind(); } })),
+  '-', { label: '전체 원고', run: () => { find.scope = null; drawScope(); runFind(); } },
+]);
+
+function toggleFind(force) {
+  const on = force ?? !find.open;
+  find.open = on;
+  document.body.classList.toggle('finding', on);
+  $('#btn-search').setAttribute('aria-pressed', String(on));
+  pane.hidden = !on; $('#tree').hidden = on;
+  if (on) {
+    if (narrow()) document.body.classList.add('side-open');
+    else if (document.body.classList.contains('side-hidden')) toggleSidebar(); // 사이드바가 닫혀 있으면 열고 찾기
+    if (find.scope === undefined || (find.scope && !store.get(find.scope))) find.scope = workOf(ui.selected);
+    drawScope();
+    // 본문에서 고른 말이 있으면 그것으로 시작
+    const v = ui.segs[0]?.view; const r = v?.state.selection.main;
+    if (r && !r.empty && r.to - r.from < 60) { const t = v.state.sliceDoc(r.from, r.to); if (!t.includes('\n')) fFind.value = t; }
+    fFind.focus(); fFind.select();
+    runFind();
+  } else { setHL(''); renderTreeSoon(); }
+}
+$('#btn-search').onclick = () => toggleFind();
+const setHL = q => { find.q = q; ui.segs.forEach(s => s.view?.dispatch({ effects: setFindHL.of(q) })); };
+
+// 찾을 곳: 작품 안의 문서(목록 순서) + 폴더마다 메모
+function findItems() {
+  const out = [];
+  const walk = id => {
+    const n = store.get(id); if (!n || n.deleted) return;
+    if (n.type === 'doc') { out.push({ id, title: n.title }); return; }
+    const note = store.noteOf(id); if (note) out.push({ id: note.id, title: n.title, note: true, folder: id });
+    store.children(id).forEach(c => walk(c.id));
+  };
+  (find.scope ? [find.scope] : store.children(null).map(n => n.id)).forEach(walk);
+  return out;
+}
+const openSegFor = id => ui.segs.find(s => s.id === id && s.loaded);
+const itemText = async it => { const s = openSegFor(it.id); return s ? s.get() : store.getText(it.id); };
+// 폴더 메모의 구분 줄('-- 트리트먼트' 등)은 찾지도 바꾸지도 않음
+function hitsIn(text, q, note) {
+  let hs = findAll(text, q);
+  if (note) {
+    const marks = new Set(noteSections().filter(x => x.mark).map(x => x.mark)); const bad = [];
+    let at = 0; for (const line of text.split('\n')) { if (marks.has(line.replace(/[ \t]+$/, ''))) bad.push([at, at + line.length]); at += line.length + 1; }
+    hs = hs.filter(i => !bad.some(([a, b]) => i < b && i + q.length > a));
+  }
+  return hs;
+}
+function runFind({ soon = false } = {}) {
+  clearTimeout(find.timer);
+  if (soon) { find.timer = setTimeout(runFind, 160); return; }
+  const q = fFind.value, my = ++find.token;
+  setHL(q);
+  if (!q) { find.results = []; drawFind(); return; }
+  (async () => {
+    const res = [];
+    for (const it of findItems()) {
+      const text = await itemText(it); if (my !== find.token) return;
+      const hits = hitsIn(text, q, it.note);
+      if (hits.length) res.push({ ...it, text, hits });
+    }
+    if (my !== find.token) return;
+    if (find.lastQ !== q) find.skip.clear();
+    find.lastQ = q; find.results = res; drawFind();
+  })();
+}
+fFind.addEventListener('input', () => runFind({ soon: true }));
+fRepl.addEventListener('input', () => drawFind());
+for (const i of [fFind, fRepl]) i.addEventListener('keydown', e => {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === 'Escape') { e.preventDefault(); toggleFind(false); $('#tree').focus(); }
+  if (e.key === 'Enter') { e.preventDefault(); if (i === fFind) fRepl.focus(); else replaceChecked(); }
+});
+const hitKey = (id, i) => id + ':' + i;
+function drawFind() {
+  const q = fFind.value, r = fRepl.value, res = find.results;
+  const total = res.reduce((a, x) => a + x.hits.length, 0);
+  const chosen = res.reduce((a, x) => a + x.hits.filter(i => !find.skip.has(hitKey(x.id, i))).length, 0);
+  fSum.textContent = find.note || (!q ? '' : total ? `${fmt(total)}곳 · ${fmt(res.length)}개 문서` : '찾은 곳이 없어요');
+  if (find.note) find.note = '';
+  const can = chosen > 0 && r !== '' && r !== q; // 바꿀 말이 비어 있으면 바꾸지 않음 (지워지지 않게)
+  fGo.hidden = !can && !find.undo.length;
+  fGo.textContent = can ? `${fmt(chosen)}곳 바꾸기` : '되돌리기';
+  fGo.classList.toggle('undo', !can);
+  const frag = document.createDocumentFragment();
+  let shown = 0;
+  for (const x of res) {
+    frag.append(el('div', { class: 'sp-doc' }, nodeIcon(store.get(x.folder || x.id) || { type: 'doc' }), el('span', { class: 'sp-doc-name', text: x.note ? `${x.title} · 메모` : x.title }), el('span', { class: 'cnt', text: String(x.hits.length) })));
+    for (const [k, i] of x.hits.entries()) {
+      if (shown++ > 400) break;
+      const ls = x.text.lastIndexOf('\n', i - 1) + 1, le = (x.text.indexOf('\n', i) + 1 || x.text.length + 1) - 1;
+      const pre = x.text.slice(Math.max(ls, i - 18), i), post = x.text.slice(i + q.length, Math.min(le, i + q.length + 40));
+      const off = find.skip.has(hitKey(x.id, i));
+      // 바꿀 말을 넣었으면 바뀐 모습(조사까지)을 미리 보여줌
+      let body;
+      if (r !== q && fRepl.value !== '' && !off) {
+        const c = replaceAt(x.text, i, q, r); const tail = x.text.slice(c.to, Math.min(le, c.to + 40));
+        body = [el('span', { text: (ls < i - 18 ? '…' : '') + pre }), el('del', { text: x.text.slice(i, c.to) }), el('ins', { text: c.insert }), el('span', { text: tail })];
+      } else body = [el('span', { text: (ls < i - 18 ? '…' : '') + pre }), el('mark', { text: q }), el('span', { text: post })];
+      const chk = el('button', { type: 'button', class: 'sp-chk' + (off ? '' : ' on'), 'aria-pressed': String(!off), 'aria-label': off ? '이 자리도 바꾸기' : '이 자리는 바꾸지 않기' });
+      chk.innerHTML = ICON_HIT;
+      chk.onclick = e => { e.stopPropagation(); const kk = hitKey(x.id, i); find.skip.has(kk) ? find.skip.delete(kk) : find.skip.add(kk); drawFind(); };
+      const row = el('div', { class: 'sp-hit' + (off ? ' off' : ''), role: 'listitem' }, chk, el('button', { type: 'button', class: 'sp-line', onclick: () => revealHit(x, k) }, el('span', { class: 'sp-txt' }, ...body)));
+      frag.append(row);
+    }
+  }
+  fList.replaceChildren(frag);
+}
+// 결과를 누르면 그 문서를 열고 그 자리를 골라 가운데로
+async function revealHit(x, k) {
+  const target = x.note ? x.folder : x.id;
+  if (narrow()) document.body.classList.remove('side-open');
+  if (ui.selected !== target) { select(target, { focusEditor: false }); await new Promise(r => setTimeout(r, 30)); }
+  const seg = ui.segs[0]; if (!seg) return;
+  for (let t = 0; !seg.loaded && t < 60; t++) await new Promise(r => setTimeout(r, 50));
+  const v = seg.view; if (!v) return;
+  const doc = v.state.doc, text = doc.toString(), q = fFind.value;
+  const markLines = x.note ? new Set(findMarks(doc).map(m => m.line.number)) : null;
+  const hs = findAll(text, q).filter(i => !markLines || !markLines.has(doc.lineAt(i).number));
+  const at = hs[Math.min(k, hs.length - 1)]; if (at == null) return;
+  v.dispatch({ selection: { anchor: at, head: at + q.length }, effects: EditorView.scrollIntoView(at, { y: 'center' }) });
+  if (!narrow()) v.focus();
+}
+// 체크된 곳을 모두 바꿈 (열린 문서는 편집기 안에서 바꿔 ⌘Z로도 되돌아감)
+async function replaceChecked() {
+  const q = fFind.value, r = fRepl.value;
+  if (!q || !r || r === q) return;
+  const batch = []; let n = 0;
+  for (const x of find.results) {
+    const text = await itemText(x);
+    const keep = new Set(x.hits.filter(i => !find.skip.has(hitKey(x.id, i))));
+    const hs = hitsIn(text, q, x.note).filter(i => keep.has(i)); if (!hs.length) continue;
+    let out = '', last = 0;
+    for (const i of hs) { if (i < last) continue; const c = replaceAt(text, i, q, r); out += text.slice(last, c.from) + c.insert; last = c.to; n++; }
+    out += text.slice(last);
+    await putText(x.id, out);
+    batch.push({ id: x.id, before: text, after: out });
+  }
+  if (!batch.length) return;
+  find.undo.push(batch); find.skip.clear();
+  sync.soon();
+  find.note = `${fmt(n)}곳을 바꿨어요`;
+  fFind.value = r; fRepl.value = ''; runFind();
+}
+async function putText(id, text) {
+  const seg = openSegFor(id);
+  if (seg) { seg.replace(text); seg.pending = true; await flush(seg); }
+  else { await store.setText(id, text); store.notify('note-saved', id); }
+}
+async function undoReplace() {
+  const batch = find.undo.pop(); if (!batch) return;
+  for (const b of batch) { const now = await itemText({ id: b.id }); if (now === b.after) await putText(b.id, b.before); }
+  sync.soon(); find.note = '되돌렸어요'; runFind();
+}
+fGo.onclick = () => (fGo.classList.contains('undo') ? undoReplace() : replaceChecked());
+store.on(kind => { if (find.open && (kind === 'tree' || kind === 'remote')) runFind({ soon: true }); });
+
+/* ───────────── 작품별 집필 목표·기록 ─────────────
+   writer.goals = { 작품id: { daily: 하루 목표, doc: 회차(문서 하나) 목표 } } — 모든 기기 공유
+   writer.writeLog = { 작품id: { 날짜: [그날 처음 글자 수, 시각, 마지막 글자 수, 시각] } } — 기기끼리 합침 (sync.js) */
+const readObj = k => { try { return JSON.parse(localStorage.getItem(k) || '{}') || {}; } catch { return {}; } };
+const goalsOf = w => readObj('writer.goals')[w] || {};
+function setGoal(w, key, v) {
+  const g = readObj('writer.goals'); const cur = g[w] || {};
+  if (v > 0) cur[key] = v; else delete cur[key];
+  if (Object.keys(cur).length) g[w] = cur; else delete g[w];
+  localStorage.setItem('writer.goals', JSON.stringify(g)); localStorage.removeItem('writer.cleared.writer.goals');
+  localStorage.setItem('writer.settingsPending', '1'); sync.soon(1500);
+}
+let logPendAt = 0;
+function logWork(w, total) {
+  const log = readObj('writer.writeLog'), d = localDay(), now = Date.now();
+  const days = log[w] ||= {};
+  const e = days[d];
+  let mark = false;
+  if (!e) { days[d] = [total, now, total, now]; mark = true; }
+  else if (e[2] !== total) { e[2] = total; e[3] = now; mark = now - logPendAt > 3 * 60e3; }
+  else return;
+  // 오래된 기록(150일 넘은 것)은 정리
+  const old = localDay(now - 150 * 864e5); for (const k of Object.keys(days)) if (k < old) delete days[k];
+  localStorage.setItem('writer.writeLog', JSON.stringify(log));
+  if (mark) { logPendAt = now; localStorage.setItem('writer.settingsPending', '1'); sync.soon(5000); }
+}
+const writtenOn = (w, d) => { const e = readObj('writer.writeLog')[w]?.[d]; return e ? Math.max(0, e[2] - e[0]) : 0; };
+// 지금 열린 문서에 저장 안 된 글이 있으면 그것까지 더한 작품 전체 글자 수
+function liveTotal(w) {
+  let t = store.folderChars(w);
+  for (const s of ui.segs) { const n = store.get(s.id); if (s.loaded && s.pending && n && !n.note && workOf(n.id) === w) t += countChars(s.get()).withSpaces - (n.chars || 0); }
+  return t;
+}
+function todayWritten(w) {
+  const e = readObj('writer.writeLog')[w]?.[localDay()];
+  return e ? Math.max(0, liveTotal(w) - e[0]) : 0;
+}
+const goalBtn = $('#goal');
+function ringSvg(p) {
+  const r = 6.5, c = 2 * Math.PI * r, f = Math.max(0, Math.min(1, p));
+  return `<svg viewBox="0 0 16 16" class="goal-ring" aria-hidden="true"><circle cx="8" cy="8" r="${r}" fill="none" stroke="currentColor" stroke-opacity=".25" stroke-width="2"/><circle cx="8" cy="8" r="${r}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="${(c * f).toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 8 8)"/></svg>`;
+}
+function renderGoal() {
+  const w = workOf(ui.selected);
+  goalBtn.hidden = !w;
+  if (!w) return;
+  logWork(w, store.folderChars(w));
+  const g = goalsOf(w), t = todayWritten(w);
+  goalBtn.classList.toggle('done', !!g.daily && t >= g.daily);
+  goalBtn.innerHTML = (g.daily ? ringSvg(t / g.daily) : '') + `<span>오늘 ${fmt(t)}${g.daily ? `<span class="g-target"> / ${fmt(g.daily)}</span>` : ''}자</span>`;
+  goalBtn.title = `${store.get(w).title} · 오늘 쓴 양`;
+  if (goalPop.isConnected && !$('#menu').hidden && goalPop.dataset.w === w) drawGoalChart(w);
+}
+// 누르면: 이 작품의 하루 목표·회차 목표와 최근 14일
+const goalPop = el('div', { class: 'goal-pop' });
+const gpChart = el('div', { class: 'gp-chart-wrap' });
+function drawGoalPop(w) {
+  const g = goalsOf(w);
+  goalPop.dataset.w = w;
+  const num = (key, label, hint) => {
+    const i = el('input', { type: 'text', inputmode: 'numeric', class: 'gp-num', value: g[key] ? fmt(g[key]) : '', placeholder: '없음', autocomplete: 'off', 'aria-label': label });
+    i.oninput = () => { const v = Number(i.value.replace(/[^\d]/g, '')) || 0; setGoal(w, key, v); renderGoal(); updateCounts(); };
+    i.onblur = () => { const v = goalsOf(w)[key]; i.value = v ? fmt(v) : ''; };
+    i.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); i.blur(); } };
+    return el('label', { class: 'gp-row' }, el('span', { class: 'gp-lbl' }, el('span', { text: label }), el('span', { class: 'gp-hint', text: hint })), i, el('span', { class: 'gp-unit', text: '자' }));
+  };
+  goalPop.replaceChildren(
+    el('div', { class: 'gp-title', text: store.get(w).title }),
+    el('div', { class: 'gp-rows' }, num('daily', '하루 목표', '이 작품에 하루 쓸 양'), num('doc', '회차 목표', '문서 하나의 분량')),
+    gpChart);
+  drawGoalChart(w);
+}
+function drawGoalChart(w) {
+  const g = goalsOf(w);
+  // 최근 14일 막대 (오늘이 맨 오른쪽)
+  const days = [...Array(14)].map((_, k) => localDay(Date.now() - (13 - k) * 864e5));
+  const vals = days.map((d, k) => k === 13 ? todayWritten(w) : writtenOn(w, d));
+  const max = Math.max(g.daily || 0, ...vals, 1);
+  let streak = 0; for (let k = 13; k >= 0; k--) { const ok = g.daily ? vals[k] >= g.daily : vals[k] > 0; if (ok) streak++; else if (k === 13) continue; else break; }
+  const sum = vals.reduce((a, b) => a + b, 0);
+  const chart = el('div', { class: 'gp-chart', role: 'img', 'aria-label': `최근 14일 ${fmt(sum)}자` },
+    g.daily ? el('div', { class: 'gp-goal-line', style: `bottom:${(g.daily / max) * 100}%` }) : null,
+    ...vals.map((v, k) => el('div', { class: 'gp-bar' + (k === 13 ? ' today' : '') + (v ? '' : ' zero') + (g.daily && v >= g.daily ? ' hit' : ''), title: `${days[k].slice(5).replace('-', '.')} · ${fmt(v)}자` },
+      el('i', { style: `height:${(v / max) * 100}%` }))));
+  const md = d => `${Number(d.slice(5, 7))}.${Number(d.slice(8))}`;
+  gpChart.replaceChildren(chart, el('div', { class: 'gp-days' }, el('span', { text: md(days[0]) }), el('span', { text: '오늘' })),
+    el('div', { class: 'gp-sum' }, el('span', { text: `최근 14일 ${fmt(sum)}자` }), streak ? el('span', { text: `${fmt(streak)}일 연속` }) : null));
+}
+goalBtn.onclick = () => { const w = workOf(ui.selected); if (!w) return; drawGoalPop(w); openMenu(goalBtn, [goalPop]); };
+
 /* ───────────── ⌘ 길게 누르기: 단축키 창 (아이패드의 단축키 보기와 같은 방식) ─────────────
    하드웨어 키보드의 ⌘만 0.7초 누르고 있으면 가운데에 뜨고, 손을 떼거나 다른 키를 누르면 바로 사라짐. */
 const KEY_GROUPS = [
   ['문서', [['새 문서', '⌘N'], ['새 폴더', '⇧⌘N'], ['저장·동기화', '⌘S'], ['이전 문서', '⌘['], ['다음 문서', '⌘]']]],
-  ['편집', [['찾기·바꾸기', '⌘F'], ['다음 찾기', '⌘G'], ['이전 찾기', '⇧⌘G'], ['실행 취소', '⌘Z'], ['다시 실행', '⇧⌘Z']]],
+  ['편집', [['작품에서 찾기·바꾸기', '⇧⌘F'], ['찾기·바꾸기', '⌘F'], ['다음 찾기', '⌘G'], ['이전 찾기', '⇧⌘G'], ['실행 취소', '⌘Z'], ['다시 실행', '⇧⌘Z']]],
   ['보기', [['사이드바', '⌘\\'], ['오른쪽 사이드바', '⇧⌘\\'], ['글자 크게', '⌘+'], ['글자 작게', '⌘−'], ['글자 기본', '⌘0']]],
   ['목록에서', [['이름 바꾸기', '↩'], ['휴지통으로', '⌫'], ['방금 지운 것 되돌리기', '⌘Z'], ['본문으로', '⇥']]],
   ['앱', [['AI에게 질문', '⌘J'], ['설정', '⌘,']]],
