@@ -808,3 +808,40 @@ body.edge-left .side-float:not(.right), body.edge-right .side-float.right { disp
 
 /* ── 타자기 스크롤: 마지막 줄도 가운데에 올 수 있게 아래 여백 ── */
 body.typewriter #editor.single .cm-content { padding-bottom: 55vh !important; }
+
+/* ── Statistics (목표 창의 그래프를 누르면) ── */
+#modal.stats { width: min(560px, calc(100vw - 24px)); height: min(760px, 88dvh); max-height: none; overflow: hidden; }
+#modal.stats #modal-form { padding: 0; height: 100%; gap: 0; }
+.stats-root { height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 18px 18px 28px; display: flex; flex-direction: column; gap: 18px; }
+.st-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.st-head h3 { margin: 0 !important; font-size: 17px; flex: none; }
+.st-work { margin-left: auto; max-width: 60%; }
+.st-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.st-big { display: flex; align-items: baseline; gap: 6px; }
+.st-big-n { font-size: 30px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.st-big-u { font-size: 13px; color: var(--muted); }
+.st-top .seg-btns { flex: 0 0 auto; min-width: 210px; }
+.st-chart-box { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 18px 14px 10px; }
+.st-chart { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 150px; border-bottom: 1px solid var(--line); }
+.st-bar { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.st-bar i { display: block; width: 100%; min-height: 2px; border-radius: 3px 3px 1px 1px; background: var(--muted); opacity: .45; }
+.st-bar.zero i { opacity: .15; }
+.st-bar.hit i { background: var(--ok); opacity: .8; }
+.st-bar.today i { opacity: 1; }
+.st-goal-line { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--muted); opacity: .7; pointer-events: none; }
+.st-legend { display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: 11.5px; color: var(--muted); margin: -6px 0 10px; }
+.st-legend i { width: 16px; border-top: 1px dashed var(--muted); }
+.st-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); padding-top: 6px; font-variant-numeric: tabular-nums; }
+.st-row { justify-content: space-between; }
+.st-row .lbl { flex: 1 1 auto !important; min-width: 0 !important; flex-direction: column; align-items: flex-start !important; gap: 1px !important; overflow: hidden; }
+.st-row .lbl, .st-row .lbl > :first-child { white-space: nowrap; text-overflow: ellipsis; }
+.st-sub { font-size: 12px; color: var(--muted); }
+.st-val { flex: none; font-size: 14px; font-variant-numeric: tabular-nums; }
+.st-meter { flex: none; width: 56px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--muted) 25%, transparent); overflow: hidden; }
+.st-meter i { display: block; height: 100%; background: var(--ok); }
+/* 목표 창: 그래프 부분이 Statistics로 가는 버튼 */
+.gp-chart-wrap { cursor: pointer; border-radius: 8px; margin: 0 -4px; padding: 0 4px; }
+@media (hover: hover) { .gp-chart-wrap:hover { background: color-mix(in srgb, var(--sel) 60%, transparent); } }
+.gp-chart-wrap:active { background: var(--sel); }
+.gp-more { display: inline-flex; align-items: center; gap: 1px; }
+.gp-chev { display: inline-grid; } .gp-chev svg { width: 13px; height: 13px; }

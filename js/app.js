@@ -4,7 +4,7 @@ import { drive, redirectUri } from './drive.js';
 import { initChat, chatPrefs, MODELS } from './chat.js';
 import { readScrivener } from './scriv.js';
 import { images, IMG_RE } from './images.js';
-import { autoPairs, curlyQuote, replaceAt, findAll, localDay } from './writing.js';
+import { autoPairs, curlyQuote, replaceAt, findAll, localDay, daySum } from './writing.js';
 import { EditorView, EditorState, StateField, StateEffect, Transaction, Decoration, WidgetType, keymap, drawSelection, history, historyKeymap, defaultKeymap, search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches } from './vendor-cm.js';
 
 // 이 앱의 구글 OAuth 클라이언트 ID (공개돼도 되는 값). 기기마다 붙여넣지 않아도 되게 기본값으로 넣어둠.
@@ -335,7 +335,7 @@ function modal(build) {
   return new Promise(resolve => {
     const d = $('#modal'); const f = $('#modal-form');
     const done = v => { d.close(); resolve(v); };
-    d.classList.remove('settings'); // 설정 창 모양은 설정에서만
+    d.classList.remove('settings', 'stats'); // 설정·통계 창 모양은 거기서만
     f.replaceChildren(...build(done).filter(x => x != null && x !== false)); // 빈 항목이 'null' 글자로 찍히지 않게
     d.onclose = () => resolve(undefined);
     // 창 바깥(어두운 배경)을 누르면 닫힘. 닫기·취소 버튼은 두지 않음
@@ -1102,7 +1102,10 @@ async function flush(seg) {
     const node = store.noteOf(seg.noteFor) || await store.createNote(seg.noteFor);
     seg.id = node.id;
   }
+  const node = store.get(seg.id), before = node && !node.note ? node.chars || 0 : null;
   await store.setText(seg.id, text);
+  // 집필 기록: 이 기기에서 직접 늘린 만큼. 다른 기기 글을 받으면 그때 이미 문서 글자 수(before)가 받은 글 기준이라 그 몫은 안 셈
+  if (before != null) addWritten(workOf(seg.id), (store.get(seg.id)?.chars || 0) - before);
   seg.saved = text; // 마지막으로 기기에 저장한 글 (다른 기기 글과 합칠 때 기준)
   if (seg.noteFor) store.notify('note-saved', seg.id); // 오른쪽 시놉시스에도 반영
   setSaveState('기기에 저장됨');
@@ -1275,7 +1278,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -2832,31 +2835,29 @@ function setGoal(w, key, v) {
   localStorage.setItem('writer.goals', JSON.stringify(g)); localStorage.removeItem('writer.cleared.writer.goals');
   localStorage.setItem('writer.settingsPending', '1'); sync.soon(1500);
 }
+// 이 기기 id (기기 이름은 겹칠 수 있어서 따로)
+const deviceId = () => localStorage.getItem('writer.deviceId') || (localStorage.setItem('writer.deviceId', crypto.randomUUID ? crypto.randomUUID() : 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2)), localStorage.getItem('writer.deviceId'));
 let logPendAt = 0;
-function logWork(w, total) {
-  const log = readObj('writer.writeLog'), d = localDay(), now = Date.now();
+// 이 기기에서 직접 쓴 만큼 더함 (저장할 때 그 문서 글자 수가 늘거나 준 만큼)
+function addWritten(w, delta) {
+  if (!w || !delta) return;
+  const log = readObj('writer.writeLog'), d = localDay(), now = Date.now(), dev = deviceId();
   const days = log[w] ||= {};
-  const e = days[d];
-  let mark = false;
-  if (!e) { days[d] = [total, now, total, now]; mark = true; }
-  else if (e[2] !== total) { e[2] = total; e[3] = now; mark = now - logPendAt > 3 * 60e3; }
-  else return;
-  // 오래된 기록(150일 넘은 것)은 정리
-  const old = localDay(now - 150 * 864e5); for (const k of Object.keys(days)) if (k < old) delete days[k];
+  if (!days[d] || Array.isArray(days[d])) days[d] = {}; // 예전 형식(1.5.0~1.5.1)은 버리고 새로
+  const first = !days[d][dev];
+  days[d][dev] = [(days[d][dev]?.[0] || 0) + delta, now];
+  const old = localDay(now - 150 * 864e5); for (const k of Object.keys(days)) if (k < old) delete days[k]; // 150일 넘은 기록 정리
   localStorage.setItem('writer.writeLog', JSON.stringify(log));
-  if (mark) { logPendAt = now; localStorage.setItem('writer.settingsPending', '1'); sync.soon(5000); }
+  if (first || now - logPendAt > 3 * 60e3) { logPendAt = now; localStorage.setItem('writer.settingsPending', '1'); sync.soon(5000); }
 }
-const writtenOn = (w, d) => { const e = readObj('writer.writeLog')[w]?.[d]; return e ? Math.max(0, e[2] - e[0]) : 0; };
-// 지금 열린 문서에 저장 안 된 글이 있으면 그것까지 더한 작품 전체 글자 수
-function liveTotal(w) {
-  let t = store.folderChars(w);
+const writtenOn = (w, d) => Math.max(0, daySum(readObj('writer.writeLog')[w]?.[d]));
+// 지금 열린 문서에서 아직 저장 안 된 만큼
+function unsavedDelta(w) {
+  let t = 0;
   for (const s of ui.segs) { const n = store.get(s.id); if (s.loaded && s.pending && n && !n.note && workOf(n.id) === w) t += countChars(s.get()).withSpaces - (n.chars || 0); }
   return t;
 }
-function todayWritten(w) {
-  const e = readObj('writer.writeLog')[w]?.[localDay()];
-  return e ? Math.max(0, liveTotal(w) - e[0]) : 0;
-}
+const todayWritten = w => Math.max(0, daySum(readObj('writer.writeLog')[w]?.[localDay()]) + unsavedDelta(w));
 const goalBtn = $('#goal');
 function ringSvg(p) {
   const r = 6.5, c = 2 * Math.PI * r, f = Math.max(0, Math.min(1, p));
@@ -2867,7 +2868,6 @@ function renderGoal() {
   goalBtn.hidden = true; // 아래 바엔 '오늘 n자'를 따로 두지 않음 → 오른쪽 아래 글자 수를 누르면 목표 창
   for (const c of [$('#count-doc'), $('#count-total')]) { c.classList.toggle('goal-open', !!w); if (w) { c.setAttribute('role', 'button'); c.tabIndex = 0; c.title = '집필 목표·기록'; } else { c.removeAttribute('role'); c.removeAttribute('tabindex'); c.removeAttribute('title'); } }
   if (!w) return;
-  logWork(w, store.folderChars(w));
   const g = goalsOf(w), t = todayWritten(w);
   goalBtn.classList.toggle('done', !!g.daily && t >= g.daily);
   goalBtn.innerHTML = (g.daily ? ringSvg(t / g.daily) : '') + `<span>오늘 ${fmt(t)}${g.daily ? `<span class="g-target"> / ${fmt(g.daily)}</span>` : ''}자</span>`;
@@ -2876,7 +2876,7 @@ function renderGoal() {
 }
 // 누르면: 이 작품의 하루 목표·회차 목표와 최근 14일
 const goalPop = el('div', { class: 'goal-pop' });
-const gpChart = el('div', { class: 'gp-chart-wrap' }), gpToday = el('span', { class: 'gp-today' });
+const gpChart = el('div', { class: 'gp-chart-wrap', role: 'button', tabindex: '0', title: 'Statistics', 'aria-label': 'Statistics 열기' }), gpToday = el('span', { class: 'gp-today' });
 function drawGoalPop(w) {
   const g = goalsOf(w);
   goalPop.dataset.w = w;
@@ -2908,14 +2908,80 @@ function drawGoalChart(w) {
       el('i', { style: `height:${(v / max) * 100}%` }))));
   const md = d => `${Number(d.slice(5, 7))}.${Number(d.slice(8))}`;
   gpChart.replaceChildren(chart, el('div', { class: 'gp-days' }, el('span', { text: md(days[0]) }), el('span', { text: '오늘' })),
-    el('div', { class: 'gp-sum' }, el('span', { text: `최근 14일 ${fmt(sum)}자` }), streak ? el('span', { text: `${fmt(streak)}일 연속` }) : null));
+    el('div', { class: 'gp-sum' }, el('span', { text: `최근 14일 ${fmt(sum)}${streak ? ` · ${fmt(streak)}일 연속` : ''}` }), el('span', { class: 'gp-more' }, 'Statistics', svgEl(ICON_CHEV, 'gp-chev'))));
 }
+// 그래프 부분을 누르면 Statistics
+gpChart.addEventListener('click', () => { const w = goalPop.dataset.w; closeMenu(); if (w) openStats(w); });
+gpChart.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); gpChart.click(); } });
 const openGoal = anchor => { const w = workOf(ui.selected); if (!w) return; drawGoalPop(w); openMenu(anchor, [goalPop]); };
 for (const c of [$('#count-doc'), $('#count-total')]) {
   c.addEventListener('click', () => { if (c.classList.contains('goal-open') && c.textContent) openGoal(c); });
   c.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && c.classList.contains('goal-open')) { e.preventDefault(); openGoal(c); } });
 }
 
+/* ───────────── Statistics: 목표 창의 그래프를 누르면 ─────────────
+   맨 위에 기간별 그래프, 아래에 요약·작품·날짜별·문서별 세부 */
+const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+const dayOf = (k, base = Date.now()) => localDay(base - k * 864e5); // k일 전
+async function openStats(w) {
+  await flushAll();
+  let range = Number(localStorage.getItem('writer.statsRange')) || 30;
+  const root = el('div', { class: 'stats-root' });
+  const draw = () => {
+    const work = store.get(w); if (!work) return;
+    const g = goalsOf(w), log = readObj('writer.writeLog')[w] || {};
+    const val = d => d === localDay() ? todayWritten(w) : Math.max(0, daySum(log[d]));
+    const days = [...Array(range)].map((_, k) => dayOf(range - 1 - k)), vals = days.map(val);
+    const max = Math.max(g.daily || 0, ...vals, 1), sum = vals.reduce((a, b) => a + b, 0);
+    const md = d => `${Number(d.slice(5, 7))}.${Number(d.slice(8))}`;
+    const wd = d => WEEK[new Date(d + 'T12:00').getDay()];
+    // 연속: 목표가 있으면 목표 넘긴 날, 없으면 쓴 날 (오늘 아직이면 어제부터)
+    const okDay = v => (g.daily ? v >= g.daily : v > 0);
+    let cur = 0; for (let k = 0; k < 150; k++) { const v = val(dayOf(k)); if (okDay(v)) cur++; else if (k === 0) continue; else break; }
+    let best = 0, run = 0; for (let k = 149; k >= 0; k--) { if (okDay(val(dayOf(k)))) best = Math.max(best, ++run); else run = 0; }
+    const now = new Date(), mon = new Date(now); mon.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+    const sumFrom = from => { let t = 0; for (let k = 0; k < 150; k++) { const d = dayOf(k); if (d < from) break; t += val(d); } return t; };
+    const written = vals.filter(v => v > 0), top = vals.reduce((b, v, i) => (v > (vals[b] ?? -1) ? i : b), 0);
+    const docs = store.descendantsDocs(w), total = store.folderChars(w);
+    const row = (label, value, sub) => el('div', { class: 'row-set st-row' }, el('span', { class: 'lbl' }, label, sub ? el('span', { class: 'st-sub', text: sub }) : null), el('span', { class: 'st-val', text: value }));
+    const group = (title, ...rows) => el('div', { class: 'set-group' }, el('h4', { text: title }), el('div', { class: 'set-card' }, ...rows.filter(Boolean)));
+    // 그래프
+    const chart = el('div', { class: 'st-chart', role: 'img', 'aria-label': `최근 ${range}일 ${fmt(sum)}자` },
+      g.daily ? el('div', { class: 'st-goal-line', style: `bottom:${(g.daily / max) * 100}%` }) : null,
+      ...vals.map((v, k) => el('div', { class: 'st-bar' + (k === range - 1 ? ' today' : '') + (v ? '' : ' zero') + (g.daily && v >= g.daily ? ' hit' : ''), title: `${md(days[k])} (${wd(days[k])}) · ${fmt(v)}자` },
+        el('i', { style: `height:${(v / max) * 100}%` }))));
+    const axis = el('div', { class: 'st-axis' }, el('span', { text: md(days[0]) }), el('span', { text: md(days[Math.floor(range / 2)]) }), el('span', { text: '오늘' }));
+    const scope = el('button', { type: 'button', class: 'sp-scope st-work', 'aria-label': '작품 고르기' }, el('span', { text: work.title }), svgEl(SVG.chev, 'sp-chev'));
+    scope.onclick = e => { e.preventDefault(); openMenu(scope, worksList().map(x => ({ label: x.title, run: () => { w = x.id; draw(); } }))); };
+    const ranges = segButtons([['14', '14일'], ['30', '30일'], ['90', '90일']], String(range), v => { range = Number(v); localStorage.setItem('writer.statsRange', v); draw(); });
+    const daily = days.map((d, k) => [d, vals[k]]).filter(([, v]) => v > 0).reverse();
+    root.replaceChildren(
+      el('div', { class: 'st-head' }, el('h3', { text: 'Statistics' }), scope),
+      el('div', { class: 'st-top' }, el('div', { class: 'st-big' }, el('span', { class: 'st-big-n', text: fmt(sum) }), el('span', { class: 'st-big-u', text: `자 · 최근 ${range}일` })), ranges),
+      el('div', { class: 'st-chart-box' }, g.daily ? el('div', { class: 'st-legend' }, el('i'), `하루 목표 ${fmt(g.daily)}자`) : null, chart, axis),
+      group('요약',
+        row('오늘', `${fmt(val(localDay()))}${g.daily ? ` / ${fmt(g.daily)}` : ''}자`),
+        row('이번 주', `${fmt(sumFrom(localDay(mon.getTime())))}자`, '월요일부터'),
+        row('이번 달', `${fmt(sumFrom(localDay().slice(0, 8) + '01'))}자`),
+        row('쓴 날 하루 평균', written.length ? `${fmt(Math.round(written.reduce((a, b) => a + b, 0) / written.length))}자` : '—', `최근 ${range}일 중 ${fmt(written.length)}일`),
+        row('가장 많이 쓴 날', vals[top] ? `${fmt(vals[top])}자` : '—', vals[top] ? `${md(days[top])} (${wd(days[top])})` : null),
+        g.daily ? row('목표 달성', `${fmt(vals.filter(v => v >= g.daily).length)}일`, `최근 ${range}일`) : null,
+        row(g.daily ? '연속 달성' : '연속으로 쓴 날', `${fmt(cur)}일`, best ? `가장 길게 ${fmt(best)}일` : null)),
+      group('작품',
+        row('전체 분량', `${fmt(total)}자`),
+        row('문서', `${fmt(docs.length)}개`, docs.length ? `평균 ${fmt(Math.round(total / docs.length))}자` : null),
+        g.doc ? row('회차 목표를 넘은 문서', `${fmt(docs.filter(d => (d.chars || 0) >= g.doc).length)}개`, `목표 ${fmt(g.doc)}자`) : null),
+      daily.length ? group('날짜별', ...daily.map(([d, v]) => row(`${md(d)} (${wd(d)})${d === localDay() ? ' · 오늘' : ''}`, `${fmt(v)}자`, g.daily && v >= g.daily ? '목표 달성' : null))) : null,
+      docs.length ? group('문서별 분량', ...docs.map(d => {
+        const r = row(d.title, `${fmt(d.chars || 0)}자`);
+        if (g.doc) r.append(el('span', { class: 'st-meter', 'aria-hidden': 'true' }, el('i', { style: `width:${Math.min(100, ((d.chars || 0) / g.doc) * 100)}%` })));
+        return r;
+      })) : null,
+    );
+  };
+  draw();
+  await modal(() => { $('#modal').classList.add('stats'); return [root]; });
+}
 /* ───────────── ⌘ 길게 누르기: 단축키 창 (아이패드의 단축키 보기와 같은 방식) ─────────────
    하드웨어 키보드의 ⌘만 0.7초 누르고 있으면 가운데에 뜨고, 손을 떼거나 다른 키를 누르면 바로 사라짐. */
 const KEY_GROUPS = [

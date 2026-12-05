@@ -106,19 +106,25 @@ export function findAll(text, q) {
 export const isHangul = ch => HANGUL.test(ch);
 
 /* ───────────── 작품별 집필 기록 ─────────────
-   writer.writeLog = { 작품id: { 'YYYY-MM-DD': [그날 처음 본 작품 글자 수, 그 시각, 마지막 글자 수, 그 시각] } }
-   기기마다 따로 적고, 합칠 때 처음 값은 가장 이른 것, 마지막 값은 가장 늦은 것을 씀 → 그날 쓴 양 = 마지막 - 처음 */
+   writer.writeLog = { 작품id: { 'YYYY-MM-DD': { 기기id: [그 기기가 그날 직접 쓴 글자 수(늘어난 만큼 − 지운 만큼), 마지막 시각] } } }
+   기기마다 자기 칸에만 적음 → 합칠 때 칸마다 늦은 것을 쓰고, 그날 쓴 양 = 모든 기기 칸의 합.
+   (다른 기기에서 넘어온 글은 세지 않으니, 기기마다 전체 글자 수가 잠깐 달라도 틀리지 않음) */
+const dayCells = v => {
+  if (Array.isArray(v)) return {}; // 1.5.0~1.5.1 기록(전체 글자 수 기준점 방식)은 기기마다 어긋날 수 있어 버림
+  const out = {};
+  for (const [k, c] of Object.entries(v || {})) if (Array.isArray(c) && c.length === 2 && typeof c[0] === 'number') out[k] = c;
+  return out;
+};
 export function mergeLog(a, b) {
-  const out = JSON.parse(JSON.stringify(a || {}));
-  for (const [w, days] of Object.entries(b || {})) {
+  const out = {};
+  for (const src of [a || {}, b || {}]) for (const [w, days] of Object.entries(src)) {
     const o = out[w] ||= {};
-    for (const [d, v] of Object.entries(days)) {
-      const c = o[d];
-      if (!c) { o[d] = [...v]; continue; }
-      if (v[1] < c[1]) { c[0] = v[0]; c[1] = v[1]; }
-      if (v[3] > c[3]) { c[2] = v[2]; c[3] = v[3]; }
+    for (const [d, v] of Object.entries(days || {})) {
+      const cur = o[d] ||= {};
+      for (const [dev, c] of Object.entries(dayCells(v))) if (!cur[dev] || c[1] > cur[dev][1]) cur[dev] = [...c];
     }
   }
   return out;
 }
+export const daySum = v => Object.values(dayCells(v)).reduce((a, c) => a + c[0], 0);
 export const localDay = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
