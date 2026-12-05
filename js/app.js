@@ -808,6 +808,16 @@ const trtClick = EditorView.domEventHandlers({ mousedown(e, view) {
   let l; try { l = view.state.doc.lineAt(view.posAtDOM(lineEl)); } catch { return false; } // 누른 구분선 바로 앞 구역 끝으로
   e.preventDefault(); view.focus(); view.dispatch({ selection: { anchor: Math.max(0, l.from - 1) } }); return true;
 } });
+// 구분 줄(이름 줄)에는 커서가 머물지 않음: 아래로 가던 중이면 다음 줄 처음, 위로 가던 중이면 앞 줄 끝으로
+const trtCaret = EditorState.transactionFilter.of(tr => {
+  if (!tr.selection) return tr;
+  const r = tr.selection.main; if (!r.empty) return tr;
+  const doc = tr.newDoc, m = findMarks(doc).find(x => r.head >= x.line.from && r.head <= x.line.to);
+  if (!m) return tr;
+  const before = tr.changes.mapPos(tr.startState.selection.main.head);
+  const pos = r.head >= before ? Math.min(doc.length, m.line.to + 1) : Math.max(0, m.line.from - 1);
+  return [tr, { selection: { anchor: pos }, sequential: true }];
+});
 const trtGuard = EditorState.changeFilter.of(tr => {
   if (!['input', 'delete', 'move'].some(t => tr.isUserEvent(t))) return true; // 다른 기기에서 받은 내용 등은 그대로
   const ms = findMarks(tr.startState.doc); if (!ms.length) return true;
@@ -946,7 +956,7 @@ function makeCmSeg(node, { treatment = false } = {}) {
     view.dispatch({ changes: { from, to, insert: q }, selection: { anchor: from + 1 }, scrollIntoView: true, userEvent: 'input.type' });
     return true;
   });
-  const make = doc => EditorState.create({ doc, extensions: [repeatKeys, smartQuotes, treatment ? [trtDeco, trtGuard, trtClick, imageExt] : [],
+  const make = doc => EditorState.create({ doc, extensions: [repeatKeys, smartQuotes, treatment ? [trtDeco, trtGuard, trtCaret, trtClick, imageExt] : [],
     history(), drawSelection({ cursorBlinkRate: localStorage.getItem('writer.cursorBlink') === 'off' ? 0 : 1200 }), search({ top: true }), keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap]), flashField, EditorView.lineWrapping, cmTheme, listener, cmPhrases,
     EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', writingsuggestions: 'false' }),
   ] });
@@ -1201,7 +1211,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.4.2';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1371,7 +1381,8 @@ function openPanelMenu(btn) {
   const names = panelNames().filter(([id]) => panelEl(id));
   const visible = id => panelEl(id).parentElement.id !== 'panel-store';
   const shown = names.filter(([id]) => visible(id)).length;
-  openMenu(btn, names.map(([id, name]) => {
+  const del = here.dataset.panel.startsWith('note:') ? [{ label: 'Delete this tab', danger: true, run: () => deleteNoteSection(here.dataset.panel.slice(5)) }, '-'] : [];
+  openMenu(btn, [...del, ...names.map(([id, name]) => {
     const on = visible(id);
     const b = el('button', { type: 'button', class: 'check-item' + (on ? ' on' : '') }, el('span', { text: name }));
     b.append(svgEl(ICON_CHECK, 'check-ico'));
@@ -1402,13 +1413,14 @@ function openPanelMenu(btn) {
       updateDocks({ user: true }); synopsis.load();
     };
     return b;
-  }).concat(here.dataset.panel.startsWith('note:') ? ['-', { label: '탭 삭제', danger: true, run: () => deleteNoteSection(here.dataset.panel.slice(5)) }] : []));
+  })]);
 }
 // 직접 만든 메모 칸 지우기: 탭과 모든 폴더 메모의 그 칸(글·그림 줄)을 함께 지움. 되돌릴 수 없어서 한 번 묻고 지움
 async function deleteNoteSection(name) {
+  const secs = noteSections(), i = secs.findIndex(x => x.id === 'c:' + name), above = secs[i - 1];
   const yes = await modal(done => [
     el('h3', { text: `‘${name}’ 탭을 삭제할까요?` }),
-    el('p', { class: 'modal-desc', text: `모든 폴더 메모의 ‘${name}’ 칸도 함께 지워져요. 그 칸에 쓴 글과 그림은 되돌릴 수 없어요.` }),
+    el('p', { class: 'modal-desc', text: `모든 폴더 메모에서 ‘${name}’ 칸이 없어지고, 그 칸에 쓴 글과 그림은 바로 위 ‘${above.label}’ 칸 끝으로 옮겨져요.` }),
     el('div', { class: 'inline-field end' }, el('button', { type: 'button', class: 'inline-ok danger', text: '삭제', onclick: () => done(true) })),
   ]);
   if (!yes) return;
@@ -1417,6 +1429,7 @@ async function deleteNoteSection(name) {
   // 먼저 폴더 메모에서 그 칸을 뺌 (칸 이름을 아는 동안 나눠야 하므로 목록에서 빼기 전에)
   for (const n of store.all().filter(x => x.note && !x.deleted && x.parentId != null)) {
     const t = await store.getText(n.id), parts = splitNote(t);
+    if (parts[id]) parts[above.id] = parts[above.id] ? `${parts[above.id]}\n${parts[id]}` : parts[id]; // 바로 위 칸 끝으로
     parts[id] = '';
     const next = joinNote(parts);
     if (next !== t) await store.setText(n.id, next);
