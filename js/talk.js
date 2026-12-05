@@ -93,49 +93,43 @@ export function initTalk(h) {
   const seen = () => { try { return JSON.parse(localStorage.getItem('writer.talkSeen') || '{}'); } catch { return {}; } };
   const markSeen = (id, at) => { const s = seen(); if (!at || (s[id] && s[id] >= at)) return; s[id] = at; localStorage.setItem('writer.talkSeen', JSON.stringify(s)); };
   const docsOf = w => (w ? store.descendantsDocs(w) : []);
-  // 참고 원고: 작품 폴더 바로 안의 문서 중 고른 것 (하위 폴더 속 문서는 안 봄)
-  //  writer.talkRefs = { 인물id: [문서id…] } — 없으면(null) 전체 (나중에 쓰는 문서도 포함). 앱 설정으로 기기끼리 공유
+  // 참고 원고: 작품 폴더 바로 안의 문서 중 시작 ~ 끝 (하위 폴더 속 문서는 안 봄). 인물 노드 rfrom·rto (없으면 처음부터·끝까지)
   const workDocs = w => (w ? store.children(w).filter(n => n.type === 'doc') : []);
-  const readRefs = () => { try { return JSON.parse(localStorage.getItem('writer.talkRefs') || '{}') || {}; } catch { return {}; } };
-  function refsOf(c) {
-    const r = readRefs()[c.id];
-    if (Array.isArray(r)) return r;
-    if (c.rfrom || c.rto) { // 1.8.0까지의 범위(처음~끝)를 체크 목록으로
-      const all = docsOf(workOf(c.id)); let i0 = c.rfrom ? all.findIndex(d => d.id === c.rfrom) : 0, i1 = c.rto ? all.findIndex(d => d.id === c.rto) : all.length - 1;
-      if (i0 < 0) i0 = 0; if (i1 < 0) i1 = all.length - 1;
-      const inRange = new Set(all.slice(i0, i1 + 1).map(d => d.id));
-      return workDocs(workOf(c.id)).filter(d => inRange.has(d.id)).map(d => d.id);
-    }
-    return null;
+  function rangeOf(c) {
+    // 1.8.1에서 체크로 고른 것 → 첫 문서 ~ 마지막 문서
+    if (!c.rfrom && !c.rto) { try { const r = JSON.parse(localStorage.getItem('writer.talkRefs') || '{}')[c.id]; if (Array.isArray(r) && r.length) return { rfrom: r[0], rto: r.at(-1) }; } catch {} }
+    return { rfrom: c.rfrom || null, rto: c.rto || null };
   }
-  function setRefs(id, ids) {
-    const all = readRefs();
-    if (ids == null) delete all[id]; else all[id] = ids;
-    localStorage.setItem('writer.talkRefs', JSON.stringify(all)); localStorage.removeItem('writer.cleared.writer.talkRefs');
-    localStorage.setItem('writer.settingsPending', '1'); sync.soon(1500);
+  function pickedDocs(c) {
+    const docs = workDocs(workOf(c.id)), { rfrom, rto } = rangeOf(c);
+    let i0 = rfrom ? docs.findIndex(d => d.id === rfrom) : 0, i1 = rto ? docs.findIndex(d => d.id === rto) : docs.length - 1;
+    if (i0 < 0) i0 = 0; if (i1 < 0) i1 = docs.length - 1;
+    if (i0 > i1) [i0, i1] = [i1, i0];
+    return docs.slice(i0, i1 + 1);
   }
-  const pickedDocs = c => { const docs = workDocs(workOf(c.id)), r = refsOf(c); return r == null ? docs : docs.filter(d => r.includes(d.id)); };
-  // 스크롤해서 고르는 문서 목록: 맨 위 '전체', 그 아래 문서마다 체크
-  function docPicker(w, initial, onChange) {
-    const docs = workDocs(w);
-    let sel = initial == null ? new Set(docs.map(d => d.id)) : new Set(initial.filter(id => docs.some(d => d.id === id)));
-    const box = el('div', { class: 'talk-pick', role: 'group', 'aria-label': '참고 원고' });
-    const count = el('span', { class: 'talk-pick-count' });
+  // 시작 ~ 끝 버튼. 누르면 바로 아래에 스크롤 목록이 펼쳐지고, 하나 고르면 닫힘
+  function rangePicker(w, init, onChange) {
+    const docs = workDocs(w), val = { ...init };
+    const list = el('div', { class: 'talk-pick', role: 'listbox', hidden: '' });
+    let open = null;
+    const label = key => { const d = val[key] && store.get(val[key]); return d && !d.deleted ? d.title : key === 'rfrom' ? '처음부터' : '끝까지'; };
+    const btn = key => el('button', { type: 'button', class: 'talk-range-btn', 'aria-haspopup': 'listbox', onclick: e => { e.stopPropagation(); toggle(key); } });
+    const bFrom = btn('rfrom'), bTo = btn('rto');
     const check = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 8.4 2.6 2.6L12 5.4"/></svg>';
-    const row = (label, on, onclick, cls = '') => { const b = el('button', { type: 'button', class: `talk-pick-row ${cls}` + (on ? ' on' : ''), 'aria-pressed': String(on), onclick }, el('span', { class: 'talk-pick-chk' }), el('span', { class: 'talk-pick-name', text: label })); b.firstChild.innerHTML = check; return b; };
     const draw = () => {
-      const all = sel.size === docs.length && docs.length > 0;
-      count.textContent = !docs.length ? '' : all ? '전체' : `${sel.size}개 선택`;
-      const top = box.scrollTop;
-      box.replaceChildren(
-        row('전체', all, e => { e.stopPropagation(); sel = all ? new Set() : new Set(docs.map(d => d.id)); emit(); }, 'all'),
-        ...docs.map(d => row(d.title, sel.has(d.id), e => { e.stopPropagation(); sel.has(d.id) ? sel.delete(d.id) : sel.add(d.id); emit(); })));
-      if (!docs.length) box.append(el('p', { class: 'talk-pick-empty', text: '작품 폴더 바로 안에 문서가 없어요.' }));
-      box.scrollTop = top;
+      bFrom.textContent = label('rfrom'); bTo.textContent = label('rto');
+      bFrom.classList.toggle('open', open === 'rfrom'); bTo.classList.toggle('open', open === 'rto');
+      bFrom.setAttribute('aria-expanded', String(open === 'rfrom')); bTo.setAttribute('aria-expanded', String(open === 'rto'));
+      list.hidden = !open; if (!open) return;
+      const cur = val[open] || null;
+      const row = (id, text) => { const on = id === cur; const b = el('button', { type: 'button', role: 'option', 'aria-selected': String(on), class: 'talk-pick-row' + (on ? ' on' : '') + (id ? '' : ' all'), onclick: e => { e.stopPropagation(); val[open] = id; const k = open; open = null; draw(); onChange(k, id); } }, el('span', { class: 'talk-pick-chk' }), el('span', { class: 'talk-pick-name', text })); b.firstChild.innerHTML = check; return b; };
+      list.replaceChildren(row(null, open === 'rfrom' ? '처음부터' : '끝까지'), ...docs.map(d => row(d.id, d.title)));
+      if (!docs.length) list.append(el('p', { class: 'talk-pick-empty', text: '작품 폴더 바로 안에 문서가 없어요.' }));
+      requestAnimationFrame(() => list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }));
     };
-    const emit = () => { draw(); onChange(sel.size === docs.length ? null : docs.filter(d => sel.has(d.id)).map(d => d.id)); };
+    const toggle = key => { open = open === key ? null : key; draw(); };
     draw();
-    return { box, count };
+    return { row: [bFrom, el('span', { class: 'talk-range-sep', text: '~' }), bTo], list };
   }
   const docTitle = id => store.get(id)?.title || '';
 
@@ -290,7 +284,7 @@ export function initTalk(h) {
   function settingsPop(c) {
     const pop = el('div', { class: 'talk-set-pop' });
     const draw = () => {
-      const pick = docPicker(workOf(c.id), refsOf(c), ids => setRefs(c.id, ids));
+      const pick = rangePicker(workOf(c.id), rangeOf(c), async (key, id) => { const r = rangeOf(c); r[key] = id; Object.assign(c, r); await store.save(c, { silent: true }); sync.soon(1500); });
       const faceBtn = el('button', { type: 'button', class: 'talk-face-btn', 'aria-label': '다른 얼굴' }, face(c, 36), el('span', { text: '다른 얼굴' }));
       faceBtn.onclick = async e => { e.stopPropagation(); c.seed = c.id + '-' + Math.random().toString(36).slice(2, 7); await store.save(c, { silent: true }); sync.soon(1500); draw(); };
       pop.replaceChildren(
@@ -299,9 +293,9 @@ export function initTalk(h) {
           segButtons(GENDERS, c.gender || 'he', async v => { c.gender = v; await store.save(c, { silent: true }); sync.soon(1500); const chip = body.querySelectorAll('.talk-chip')[1]; if (chip) chip.textContent = whoLabel(v); })),
         el('div', { class: 'talk-set-row' }, el('span', { class: 'talk-range-lbl', text: '답 길이' }),
           segButtons(Object.entries(LENGTHS).map(([k, v]) => [k, v.label]), c.len || 'normal', async v => { c.len = v; await store.save(c, { silent: true }); sync.soon(1500); })),
-        el('div', { class: 'talk-set-row' }, el('span', { class: 'talk-range-lbl', text: '참고 원고' }), pick.count),
-        pick.box,
-        el('p', { class: 'talk-set-desc', text: '고른 원고를 읽고, 그 안에서 일어난 일만 아는 인물로 대답해요.' }),
+        el('div', { class: 'talk-set-row' }, el('span', { class: 'talk-range-lbl', text: '참고 원고' }), ...pick.row),
+        pick.list,
+        el('p', { class: 'talk-set-desc', text: '이 범위의 원고를 읽고, 그 안에서 일어난 일만 아는 인물로 대답해요.' }),
         Object.assign(el('button', { type: 'button', class: 'talk-rescan', text: scans.has(c.id) ? '원고를 읽는 중…' : `원고에서 다시 정리 (${whoLabel(c.gender)})`, onclick: async e => {
           e.stopPropagation(); closeMenu();
           const has = (await store.getText(c.id)).trim();
@@ -341,7 +335,7 @@ export function initTalk(h) {
   /* ── 인물 추가 ── */
   async function addPerson() {
     work = workOf(); if (!work) return;
-    let gender = 'he', refs = null;
+    let gender = 'he', range = { rfrom: null, rto: null };
     const inp = el('input', { type: 'text', placeholder: '이름', autocomplete: 'off', spellcheck: 'false', maxlength: '30', 'aria-label': '인물 이름' });
     const msg = el('p', { class: 'set-sheet-msg', hidden: '' });
     const res = await modal(done => {
@@ -349,26 +343,25 @@ export function initTalk(h) {
         const v = inp.value.replace(/\s+/g, ' ').trim();
         if (!v) { inp.focus(); return; }
         if (people(work).some(c => c.title === v)) { msg.hidden = false; msg.className = 'set-sheet-msg bad'; msg.textContent = '이미 있는 인물이에요.'; return; }
-        done({ name: v, gender, refs });
+        done({ name: v, gender, range });
       };
       inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ok(); } });
       setTimeout(() => inp.focus(), 50);
-      const pick = docPicker(work, null, ids => { refs = ids; });
+      const pick = rangePicker(work, range, (key, id) => { range[key] = id; });
       return [el('h3', { text: '인물 추가' }),
         el('p', { class: 'modal-desc', text: `‘${store.get(work).title}’의 Talk에 대화방이 생겨요.` }),
         el('div', { class: 'inline-field' }, inp, el('button', { type: 'button', class: 'inline-ok', text: '확인', onclick: ok })), msg,
         el('div', { class: 'talk-add-row' }, el('span', { class: 'talk-range-lbl', text: '성별' }), segButtons(GENDERS, gender, v => { gender = v; })),
-        el('div', { class: 'talk-add-row' }, el('span', { class: 'talk-range-lbl', text: '참고 원고' }), pick.count),
-        pick.box,
-        el('p', { class: 'modal-desc talk-add-desc', text: '고른 원고를 읽고 인물을 정리해요. 대화할 때도 그 안에서 일어난 일만 아는 인물로 대답해요.' }),
+        el('div', { class: 'talk-add-row' }, el('span', { class: 'talk-range-lbl', text: '참고 원고' }), ...pick.row),
+        pick.list,
+        el('p', { class: 'modal-desc talk-add-desc', text: '이 범위의 원고를 읽고 인물을 정리해요. 대화할 때도 그 안에서 일어난 일만 아는 인물로 대답해요.' }),
       ];
     });
     if (!res) return;
     const f = await ensureFolder(work);
     const c = await store.create('doc', f.id, res.name);
-    Object.assign(c, { char: true, gender: res.gender, seed: '', rfrom: null, rto: null });
+    Object.assign(c, { char: true, gender: res.gender, seed: '', rfrom: res.range.rfrom, rto: res.range.rto });
     await store.save(c, { silent: true });
-    setRefs(c.id, res.refs);
     sync.soon(1000);
     room = c.id; tab = 'who'; // 처음엔 정리부터
     h.showPanel();
@@ -457,7 +450,7 @@ export function initTalk(h) {
       if (size + piece.length > BOOK_BUDGET) { cut = true; if (!parts.length) parts.unshift(piece.slice(-BOOK_BUDGET)); break; }
       parts.unshift(piece); size += piece.length;
     }
-    return { text: parts.join('\n\n'), cut, last: picked.at(-1)?.title || '', first: picked[0]?.title || '', all: refsOf(c) == null };
+    return { text: parts.join('\n\n'), cut, last: picked.at(-1)?.title || '', first: picked[0]?.title || '', all: !rangeOf(c).rto };
   }
 
   async function system(c, chat) {
