@@ -818,6 +818,39 @@ const trtCaret = EditorState.transactionFilter.of(tr => {
   const pos = r.head >= before ? Math.min(doc.length, m.line.to + 1) : Math.max(0, m.line.from - 1);
   return [tr, { selection: { anchor: pos }, sequential: true }];
 });
+// 칸 경계에서 지우기: 이름 줄 바로 아래 줄 처음의 Backspace, 바로 위 줄 끝의 Delete는 우리가 직접 처리.
+// (막기만 하면 아이패드 Safari가 지울 수 없는 이름 줄을 건너뛰어 그 위 칸의 글자를 지워 버림)
+const isMarkLine = (doc, n) => n >= 1 && n <= doc.lines && findMarks(doc).some(m => m.line.number === n);
+function backAtMark(view, e) {
+  const r = view.state.selection.main; if (!r.empty) return false;
+  const doc = view.state.doc, line = doc.lineAt(r.head);
+  if (r.head !== line.from || !isMarkLine(doc, line.number - 1)) return false;
+  e.preventDefault();
+  // 빈 줄이고 같은 칸에 아래 줄이 있으면 그 빈 줄만 없앰. 아니면 아무것도 지우지 않음
+  if (!line.text && line.number < doc.lines && !isMarkLine(doc, line.number + 1)) view.dispatch({ changes: { from: line.from, to: line.to + 1 }, userEvent: 'delete.backward' });
+  return true;
+}
+function delAtMark(view, e) {
+  const r = view.state.selection.main; if (!r.empty) return false;
+  const doc = view.state.doc, line = doc.lineAt(r.head);
+  if (r.head !== line.to || !isMarkLine(doc, line.number + 1)) return false;
+  e.preventDefault();
+  if (!line.text && line.number > 1 && !isMarkLine(doc, line.number - 1)) view.dispatch({ changes: { from: line.from - 1, to: line.from }, userEvent: 'delete.forward' });
+  return true;
+}
+const trtKeys = EditorView.domEventHandlers({
+  keydown(e, view) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return false;
+    if (e.key === 'Backspace') return backAtMark(view, e);
+    if (e.key === 'Delete') return delAtMark(view, e);
+    return false;
+  },
+  beforeinput(e, view) {
+    if (e.inputType === 'deleteContentBackward') return backAtMark(view, e);
+    if (e.inputType === 'deleteContentForward') return delAtMark(view, e);
+    return false;
+  },
+});
 const trtGuard = EditorState.changeFilter.of(tr => {
   if (!['input', 'delete', 'move'].some(t => tr.isUserEvent(t))) return true; // 다른 기기에서 받은 내용 등은 그대로
   const ms = findMarks(tr.startState.doc); if (!ms.length) return true;
@@ -956,7 +989,7 @@ function makeCmSeg(node, { treatment = false } = {}) {
     view.dispatch({ changes: { from, to, insert: q }, selection: { anchor: from + 1 }, scrollIntoView: true, userEvent: 'input.type' });
     return true;
   });
-  const make = doc => EditorState.create({ doc, extensions: [repeatKeys, smartQuotes, treatment ? [trtDeco, trtGuard, trtCaret, trtClick, imageExt] : [],
+  const make = doc => EditorState.create({ doc, extensions: [repeatKeys, smartQuotes, treatment ? [trtKeys, trtDeco, trtGuard, trtCaret, trtClick, imageExt] : [],
     history(), drawSelection({ cursorBlinkRate: localStorage.getItem('writer.cursorBlink') === 'off' ? 0 : 1200 }), search({ top: true }), keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap]), flashField, EditorView.lineWrapping, cmTheme, listener, cmPhrases,
     EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', writingsuggestions: 'false' }),
   ] });
@@ -1211,7 +1244,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.4.3';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
