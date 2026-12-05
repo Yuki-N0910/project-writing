@@ -13,6 +13,16 @@ const API = 'https://api.anthropic.com/v1/messages';
 const KEEP_RECENT = 40;      // 원문 그대로 보내는 최근 메시지 수
 const SUMMARIZE_AFTER = 30;  // 그보다 오래된 메시지가 이만큼 쌓이면 기억으로 줄임
 const BOOK_BUDGET = 90000;   // 원고는 범위 끝에서부터 이 글자 수까지
+const MAX_BUBBLES = 4;       // 한 번 답에 말풍선 최대 개수
+const REPLY_TOKENS = 500;    // 메신저 답 길이 상한 (길게 이어 쓰다 엉뚱한 글이 붙지 않게)
+// 받은 답을 말풍선으로: 빈 줄로 나누고, 같은 말 반복은 버리고, 최대 4개
+export function splitBubbles(text) {
+  const all = text.split(/\n\s*\n/).map(x => x.trim()).filter(Boolean);
+  // 한 답 안에서 되풀이된 말은 처음 것까지 모두 버림 (같은 말 반복은 엉뚱하게 이어 쓴 것)
+  return all.filter(t => all.indexOf(t) === all.lastIndexOf(t)).slice(0, MAX_BUBBLES);
+}
+// 받는 중에 같은 말이 다시 나오거나 말풍선이 너무 많아지면 멈출지
+const runaway = text => { const p = text.split(/\n\s*\n/).map(x => x.trim()).filter(Boolean); const done = p.slice(0, -1); return done.length > MAX_BUBBLES || done.some((t, i) => done.indexOf(t) !== i); };
 
 const STOP_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="5.5" y="5.5" width="9" height="9" rx="1.6"/></svg>';
 const GENDERS = [['he', 'He'], ['she', 'She'], ['they', 'They']];
@@ -182,7 +192,7 @@ export function initTalk(h) {
     }
     const b = busy.get(c.id);
     if (b) {
-      const parts = b.text.split(/\n\s*\n/).map(t => t.trim()).filter(Boolean);
+      const parts = splitBubbles(b.text);
       if (parts.length) parts.forEach(t => add('char', t, 'live'));
       else { const row = el('div', { class: 'talk-msg them' }, prev === 'char' ? el('span', { class: 'talk-av-gap' }) : face(c, 30), el('div', { class: 'talk-typing', 'aria-label': '입력 중' }, el('i'), el('i'), el('i'))); frag.append(row); }
     }
@@ -353,8 +363,9 @@ export function initTalk(h) {
       `- 근거는 아래 ‘${name} 정리’와 ‘원고’다. 원고에 나온 일은 ${name}이 직접 겪었거나 아는 만큼 기억한다.`,
       book.last && !book.all ? `- ${name}은(는) 원고 ‘${book.last}’까지의 일만 안다. 그 뒤의 일은 모른다.` : '',
       `- 자료에 없는 것을 물으면 ${name}이라면 할 법하게 대답하되, 과거사·가족·비밀 같은 큰 설정을 새로 지어내 못 박지 말고 얼버무리거나 되묻는다.`,
-      '- 메신저답게 짧게 쓴다. 보통 한두 문장. 말풍선을 여러 개로 나눠 보내고 싶으면 빈 줄로 나눈다.',
+      '- 메신저답게 짧게 쓴다. 보통 한두 문장. 말풍선을 여러 개로 나눠 보내고 싶으면 빈 줄로 나누되, 한 번에 세 개를 넘기지 않는다.',
       '- 마크다운, 이모지, 괄호 속 행동 묘사(지문)는 쓰지 않는다. 말로만 한다.',
+      '- 번호, 이름표, 대화 기록 형식(예: "이름:", "answer-1") 같은 것은 쓰지 않는다. 한 번 한 말을 되풀이하지 않는다. 할 말을 마치면 바로 끝낸다.',
     ].filter(Boolean).join('\n');
     const stable = `${rules}\n\n# ${name} 정리\n${whoText || '(아직 정리 없음. 원고를 근거로 삼는다)'}\n\n# 원고${book.cut ? ' (분량이 많아 범위 끝 쪽만)' : ''}\n${book.text || '(참고할 원고 없음)'}`;
     const blocks = [{ type: 'text', text: stable, cache_control: { type: 'ephemeral' } }];
@@ -382,8 +393,11 @@ export function initTalk(h) {
     busy.set(c.id, state); refresh(c);
     try {
       const sys = await system(c, chat);
-      await stream(sys, msgs, ctl.signal, t => { state.text += t; refreshSoon(c); });
-      const parts = state.text.split(/\n\s*\n/).map(t => t.trim()).filter(Boolean);
+      await stream(sys, msgs, ctl.signal, t => {
+        state.text += t; refreshSoon(c);
+        if (runaway(state.text)) { state.cut = true; ctl.abort(); } // 같은 말 되풀이·말풍선 과다 → 그만 받음
+      }, REPLY_TOKENS).catch(e => { if (!(state.cut && e.name === 'AbortError')) throw e; });
+      const parts = splitBubbles(state.text);
       if (parts.length) {
         const fresh = await getChat(c), now = Date.now();
         parts.forEach((t, i) => fresh.messages.push({ id: msgId(), from: 'char', text: t, at: new Date(now + i).toISOString() }));
@@ -395,7 +409,7 @@ export function initTalk(h) {
       if (e.name !== 'AbortError') failed.set(c.id, e.message || '답을 못 받았어요.');
       else if (state.text.trim()) { // 멈춘 데까지는 남김
         const fresh = await getChat(c);
-        state.text.split(/\n\s*\n/).map(t => t.trim()).filter(Boolean).forEach((t, i) => fresh.messages.push({ id: msgId(), from: 'char', text: t, at: new Date(Date.now() + i).toISOString() }));
+        splitBubbles(state.text).forEach((t, i) => fresh.messages.push({ id: msgId(), from: 'char', text: t, at: new Date(Date.now() + i).toISOString() }));
         busy.delete(c.id); await putChat(c, fresh);
       }
     } finally { busy.delete(c.id); refresh(c); }
