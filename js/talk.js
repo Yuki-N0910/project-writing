@@ -405,16 +405,28 @@ export function initTalk(h) {
     scans.set(c.id, state); redrawWho(c);
     const keep = () => localStorage.setItem(scanKey(c.id), JSON.stringify(saved));
     keep();
-    const ask1 = async (system, user, tokens) => { let out = ''; await stream([{ type: 'text', text: system }], [{ role: 'user', content: user }], undefined, t => { out += t; }, tokens); return out.trim(); };
+    // 길이 한도(max_tokens)에 걸려 잘리면, 쓴 데까지를 이어 받아 끝까지 씀 (1.9.1: 잘린 채 넘어가던 문제)
+    const ask1 = async (system, user, tokens) => {
+      let out = '';
+      for (let k = 0; k < 4; k++) {
+        const msgs = [{ role: 'user', content: user }];
+        if (out) msgs.push({ role: 'assistant', content: out.trimEnd() });
+        let part = '';
+        const stop = await stream([{ type: 'text', text: system }], msgs, undefined, t => { part += t; }, tokens);
+        out = (out ? out.trimEnd() : '') + part;
+        if (stop !== 'max_tokens') break;
+      }
+      return out.trim();
+    };
     try {
       for (let k = saved.notes.length; k < chunks.length; k++) { // 1단계: 나눠 읽으며 사실 모으기 (회차 표시는 2단계에서 변화를 적을 때만 씀)
-        saved.notes.push(await ask1(EXTRACT(name), chunks[k], 3500));
+        saved.notes.push(await ask1(EXTRACT(name), chunks[k], 8000));
         keep(); state.done++; redrawWho(c);
       }
       const useful = saved.notes.filter(n => n && !/^없음[.\s]*$/.test(n));
       if (!useful.length) { localStorage.removeItem(scanKey(c.id)); scanErr.set(c.id, `참고 원고에서 ‘${name}’을(를) 찾지 못했어요. 이름이 원고와 같은지, 참고 원고 범위가 맞는지 확인해 주세요.`); return; }
       // 2단계: 하나로 합쳐 정해진 모양으로 (조각이 하나여도 모양을 맞추려고 거침)
-      const summary = await ask1(COMPOSE(name, c.gender), useful.map((n, i) => `# 부분 ${i + 1}\n${n}`).join('\n\n'), 4000);
+      const summary = await ask1(COMPOSE(name, c.gender), useful.map((n, i) => `# 부분 ${i + 1}\n${n}`).join('\n\n'), 8000);
       const text = cleanSummary(summary, name);
       const now = (await store.getText(c.id)).trim();
       if (!now || saved.replace) await store.setText(c.id, text);
@@ -431,7 +443,7 @@ export function initTalk(h) {
     `소설 원고 조각에서 인물 ‘${name}’에 대해 알 수 있는 것만 뽑는다. 원고에 근거한 것만 쓰고 지어내지 않는다.`,
     `아래 항목으로 묶어 짧은 줄로 적는다. 어느 회차인지는 ‘## 제목’을 보고 줄 끝에 [4화]처럼 붙인다 (나중에 변화를 적을 때만 쓰임).`,
     `기본(나이·연령대·학년·직업 등) / 외모 / 성격 / 말투(존댓말·반말을 누구에게 쓰는지, 말버릇, 자주 쓰는 어미, 문장 길이) / 대사(${name}이(가) 실제로 한 말을 원문 그대로, 누구에게 한 말인지 함께, 말투가 잘 드러나는 것 위주로 최대 10개) / 관계(인물마다 관계와 서로 부르는 호칭) / 겪은 일(일어난 순서대로) / 속마음·비밀(서술로 드러난 것) / 변화(호칭·말투·관계·외모·성격이 바뀐 것과 언제부터인지)`,
-    `${name}이(가) 이 조각에 나오지 않으면 "없음"이라고만 쓴다.`,
+    `${name}이(가) 이 조각에 나오지 않으면 "없음"이라고만 쓴다. 원고에 없는 항목은 비워 두고 "나오지 않음" 같은 말은 쓰지 않는다.`,
   ].join('\n');
   // 2단계 지시: 모은 것을 Who is 모양으로
   const COMPOSE = (name, g) => [
@@ -439,6 +451,9 @@ export function initTalk(h) {
     '모양:',
     '- 항목 제목을 한 줄로 쓰고, 그 아래에 "- "로 시작하는 줄로 쓴다. 마크다운 기호(#, **)는 쓰지 않는다. 내용이 없는 항목은 뺀다.',
     '- 항목 순서: 기본 / 외모 / 성격 / 말투 / 관계 / 겪은 일 / 속마음·비밀',
+    '- 정리 파일 내용만 쓴다. 첫 줄은 바로 "기본"으로 시작하고, 제목 줄(예: "○○ 인물 정리")이나 작가에게 하는 말·설명·질문은 앞뒤 어디에도 쓰지 않는다.',
+    '- 원고에 나오지 않는 것은 "나오지 않음"이라고 쓰지 말고 아예 뺀다.',
+    '- 모은 내용이 부족하거나 중간에 끊겨 보여도 있는 것만으로 끝까지 정리한다. 더 보내 달라고 하지 않는다.',
     '- 출처(몇 화에서 나왔는지)는 적지 않는다. [4화] 같은 표시도 모두 지운다.',
     '- 단, 이야기 중에 바뀐 것은 언제부터 바뀌었는지 문장으로 적는다. 예: "처음에는 유세린이라는 풀네임으로 부르다가 4화부터 세린이라고 부르기 시작". 회차는 제목 앞 번호(4화)처럼 짧게.',
     `- 말투: 존댓말·반말을 누구에게 쓰는지, 말버릇, 어미, 문장 길이를 쓰고, 마지막에 "대표 대사" 줄 아래에 ${name}의 말투가 가장 잘 드러나는 실제 대사 5개 정도를 원문 그대로 따옴표에 넣는다. 누구에게 한 말인지만 짧게 붙이고 회차는 적지 않는다.`,
@@ -446,8 +461,14 @@ export function initTalk(h) {
     '- 겪은 일: 회차별 목록이 아니라 시간 순서대로 이어지는 줄거리로 한두 문단 쓴다. "몇 화에서"는 쓰지 않는다. 예: "1년 전 병원에서 세린이를 우연히 알게 되었고, 이후 ~~일을 겪으며 친해지게 되어 결국 겨울 무렵 사귀게 되었다."',
   ].join('\n');
   // 정리 결과를 줄글 파일에 맞게: 마크다운 기호(#, **)를 걷어 냄
+  const HEADS = ['기본', '외모', '성격', '말투', '관계', '겪은 일', '속마음·비밀', '속마음', '비밀'];
   function cleanSummary(t, name) {
-    return t.replace(/^#+\s*/gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^\s*[*•]\s+/gm, '- ').replace(/\s*\[[^\]\n]{1,20}화\]/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    let lines = t.replace(/^#+\s*/gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^\s*[*•]\s+/gm, '- ').replace(/\s*\[[^\]\n]{1,20}화\]/g, '').split('\n');
+    const isHead = l => HEADS.includes(l.trim().replace(/[:：]$/, ''));
+    const first = lines.findIndex(isHead); if (first > 0) lines = lines.slice(first); // 제목 줄 등 앞부분 버림
+    const cut = lines.findIndex(l => /^\s*(-{3,}|—{2,}|_{3,})\s*$/.test(l)); if (cut > 0) lines = lines.slice(0, cut); // '---' 뒤 설명 버림
+    lines = lines.filter(l => !/(원고에|원고에서|본문에)\s*(나오지|언급되지|드러나지|나와 있지)\s*않/.test(l)); // "나오지 않음" 줄
+    return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
   // 정리 진행·실패 줄만 바꿈 (쓰던 정리 칸은 그대로)
   function scanStatus(c) {
@@ -590,7 +611,7 @@ export function initTalk(h) {
         body: JSON.stringify({ model: chatPrefs.model(), max_tokens: maxTokens, stream: true, system, messages }) });
     } catch (e) { if (e.name === 'AbortError') throw e; throw new Error('인터넷 연결이 끊겨 답을 못 받았어요.'); }
     if (!res.ok) { let d = ''; try { d = (await res.json()).error?.message || ''; } catch {} throw apiError(res.status, d); }
-    const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '', ended = false;
+    const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '', ended = false, stop = '';
     for (;;) {
       const { value, done } = await reader.read(); if (done) break;
       buf += dec.decode(value, { stream: true });
@@ -601,10 +622,12 @@ export function initTalk(h) {
         let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
         if (ev.type === 'error') throw apiError(ev.error?.type === 'overloaded_error' ? 529 : 500, ev.error?.message);
         if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') onText(ev.delta.text);
+        if (ev.type === 'message_delta' && ev.delta?.stop_reason) stop = ev.delta.stop_reason;
         if (ev.type === 'message_stop') ended = true;
       }
     }
     if (!ended) throw new Error('답을 받는 중에 연결이 끊겼어요.');
+    return stop; // 'max_tokens'면 길이 한도에 걸려 잘린 것
   }
 
   // 받는 중엔 대화방만 자주 다시 그림
