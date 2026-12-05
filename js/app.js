@@ -673,27 +673,44 @@ function splitNote(raw) {
 const joinNote = (syn, trt) => trt ? `${syn}\n\n${TRT_MARK}\n${trt}` : syn;
 const withMark = raw => { const { syn, trt } = splitNote(raw); return `${syn}\n${TRT_MARK}\n${trt}`; }; // 폴더 화면엔 늘 구분 줄 (사이 빈 줄 없이, 간격은 화면에서만)
 // 폴더 화면 편집기: 구분 줄은 '트리트먼트' 가로선으로 그리고, 지우거나 그 줄에 글을 쓸 수 없게 막음
-// 빈 칸에 보이는 정의 (작가의 AI 지침 md에 정의가 있으면 그 문장으로 바꿀 자리)
-const NOTE_HINT = {
-  syn: '시놉시스: 이야기 전체를 짧게 요약해요. 누가 무엇을 원하고, 어떤 갈등을 거쳐, 어떻게 끝나는지 결말까지 한두 단락으로 적어요.',
-  trt: '트리트먼트: 시놉시스를 사건 순서대로 풀어 써요. 주요 장면을 차례대로, 흐름과 분위기가 보이게 산문으로 적어요.',
-};
 const divEl = label => { const d = document.createElement('span'); d.className = 'cm-trt-div'; d.append(Object.assign(document.createElement('span'), { textContent: label })); return d; };
 class TrtDivider extends WidgetType {
   toDOM() { return divEl('Treatment'); }
   eq() { return true; }
   ignoreEvent() { return false; }
 }
+// 폴더 화면을 내려 읽을 때 지금 구역 이름(Synopsis/Treatment)을 위에 붙여 둠.
+// 편집기는 화면 밖 줄을 지우므로 글 속 구분선을 붙이지 않고, 따로 띄운 머리줄의 이름을 스크롤 위치로 바꿈.
+// Treatment 구분선이 올라오면 Synopsis 이름을 위로 밀어내고 바뀜 (아이폰 연락처 머리글처럼)
+function stickyNoteHead(seg) {
+  if (seg._stickyRaf) return;
+  seg._stickyRaf = requestAnimationFrame(() => {
+    seg._stickyRaf = 0;
+    const v = seg.view; if (!v?.dom.isConnected) return;
+    let bar = seg.el.querySelector(':scope > .note-sticky');
+    if (!bar) { bar = el('div', { class: 'note-sticky', 'aria-hidden': 'true' }, divEl('Synopsis')); seg.el.append(bar); }
+    const top = v.scrollDOM.getBoundingClientRect().top;
+    const PAD = 8, H = bar.offsetHeight || 36;
+    // 글 속 이름의 실제 위치 (화면 밖이라 지워졌으면 계산값)
+    const synEl = v.dom.querySelector('.cm-syn-head .cm-trt-div');
+    const synLabel = synEl ? synEl.getBoundingClientRect().top : -Infinity;
+    const trtEl = v.dom.querySelector('.cm-trt-line .cm-trt-div');
+    const l = findMark(v.state.doc);
+    const trtLabel = trtEl ? trtEl.getBoundingClientRect().top : l ? v.documentTop + v.lineBlockAt(l.from).top + 26 : Infinity;
+    if (synLabel >= top + PAD - 0.5) { bar.classList.remove('on'); bar.style.transform = ''; return; } // 글 속 Synopsis가 제자리에 보이면 띄우지 않음
+    const inTrt = trtLabel <= top + PAD;
+    bar.firstChild.firstChild.textContent = inTrt ? 'Treatment' : 'Synopsis';
+    const push = inTrt ? 0 : Math.min(0, trtLabel - (top + H));
+    bar.style.transform = push ? `translateY(${push}px)` : '';
+    bar.classList.add('on');
+  });
+}
 // 맨 위 'Synopsis' 구분선: 글자가 아니라 화면에만 있는 머리줄
 class SynHead extends WidgetType {
   toDOM() { const d = document.createElement('div'); d.className = 'cm-syn-head'; d.append(divEl('Synopsis')); return d; }
   eq() { return true; }
 }
-class NotePlaceholder extends WidgetType {
-  constructor(text) { super(); this.text = text; }
-  toDOM() { return Object.assign(document.createElement('span'), { className: 'cm-trt-ph', textContent: this.text }); }
-  eq(o) { return o.text === this.text; }
-}
+
 const findMark = doc => { for (let i = 1; i <= doc.lines; i++) { const l = doc.line(i); if (l.text.replace(/[ \t]+$/, '') === TRT_MARK) return l; } return null; };
 const trtDeco = StateField.define({
   create: st => buildTrtDeco(st.doc),
@@ -703,9 +720,7 @@ const trtDeco = StateField.define({
 function buildTrtDeco(doc) {
   const l = findMark(doc); if (!l) return Decoration.none;
   const r = [Decoration.widget({ widget: new SynHead(), side: -1, block: true }).range(0)];
-  if (!doc.sliceString(0, Math.max(0, l.from - 1)).trim()) r.push(Decoration.widget({ widget: new NotePlaceholder(NOTE_HINT.syn), side: 1 }).range(0));
   r.push(Decoration.line({ class: 'cm-trt-line' }).range(l.from), Decoration.replace({ widget: new TrtDivider() }).range(l.from, l.to));
-  if (!doc.sliceString(l.to + 1).trim()) r.push(Decoration.widget({ widget: new NotePlaceholder(NOTE_HINT.trt), side: 1 }).range(doc.length));
   return Decoration.set(r, true);
 }
 // 구분선을 누르면 시놉시스 끝으로
@@ -898,8 +913,9 @@ function openEditor() {
     seg.noteFor = n.id; seg.el.classList.add('folder-note');
     ui.segs = [seg];
     ed.replaceChildren(head, seg.el);
-    const markEmpty = () => seg.el.classList.toggle('is-empty', !splitNote(seg.get()).syn);
+    const markEmpty = () => { seg.el.classList.toggle('is-empty', !splitNote(seg.get()).syn); stickyNoteHead(seg); };
     seg.onChange = markEmpty;
+    seg.view.scrollDOM.addEventListener('scroll', () => stickyNoteHead(seg), { passive: true });
     if (note) loadSeg(seg).then(markEmpty);
     else { seg.set(''); seg.loaded = true; seg.ready(); markEmpty(); }
   }
@@ -994,7 +1010,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.2.4';
+const APP_VERSION = '1.2.5';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
