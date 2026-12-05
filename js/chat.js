@@ -183,13 +183,17 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
   const send = document.getElementById('chat-send');
   let busy = null;
 
-  const bubble = (role, text) => {
+  // 답에 걸린 시간: 말풍선 오른쪽 아래 작은 회색 글씨 (12초, 1분 5초)
+  const fmtTime = ms => { const s = Math.max(1, Math.round(ms / 1000)); return s < 60 ? `${s}초` : `${Math.floor(s / 60)}분${s % 60 ? ' ' + (s % 60) + '초' : ''}`; };
+  const bubble = (role, text, meta) => {
     const b = document.createElement('div');
     b.className = 'msg ' + role;
     const t = document.createElement('div'); t.className = 'msg-text';
     t.set = v => { t.raw = v; if (role === 'assistant') t.innerHTML = md(v); else t.textContent = v; };
     t.set(text);
     b.append(t);
+    t.time = ms => { b.querySelector('.msg-time')?.remove(); if (ms) b.append(Object.assign(document.createElement('div'), { className: 'msg-time', textContent: fmtTime(ms) })); };
+    if (role === 'assistant') t.time(meta?.ms);
     // 말풍선을 길게 누르면 메뉴: 복사 (마크다운 기호는 빼고 보이는 글자 그대로) / 여기서 새 대화로 이어가기
     const copy = () => {
       copyText(role === 'assistant' ? t.innerText.replace(/\n{3,}/g, '\n\n').trim() : t.raw);
@@ -280,7 +284,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
       p.textContent = '열린 문서를 보고 답해요. 예: "맞춤법 봐줘"';
       box.append(p);
     }
-    history.forEach(m => bubble(m.role, m.content));
+    history.forEach(m => bubble(m.role, m.content, m));
   }
 
   // Claude에게 보내고 답을 받음. AI가 도구(목록·읽기·찾기)를 쓰면 실행해서 결과를 돌려주고 이어서 답을 받음
@@ -371,6 +375,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
     history.push({ role: 'user', content: q }); saveHist();
     bubble('user', q);
     const out = bubble('assistant', '');
+    const started = Date.now();
     const wrap = out.parentElement; wrap.classList.add('pending');
     const status = document.createElement('div'); status.className = 'msg-status'; wrap.append(status);
     // 보내자마자 바로 알림. 글이 오기 전까지는 무엇을 하는 중인지와 걸린 시간을 계속 보여 줌
@@ -420,7 +425,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
       let text = state.text.trim();
       if (!text) text = '답을 만들지 못했어요. 질문을 조금 더 구체적으로 바꿔서 다시 보내 주세요.';
       if (note) text += '\n\n' + note;
-      history.push({ role: 'assistant', content: text }); answered = true;
+      history.push({ role: 'assistant', content: text, ms: Date.now() - started }); answered = true;
     } catch (e) {
       if (e.name === 'AbortError') { history.push({ role: 'assistant', content: (state.text.trim() ? state.text.trim() + ' ' : '') + '(중지함)' }); answered = true; }
       else { out.set((state.text ? state.text + '\n\n' : '') + '⚠︎ ' + e.message); history.pop(); input.value = q; }
@@ -428,7 +433,7 @@ export function initChat({ getContext, insertAtCursor, openSettings, isRepeatCha
       clearInterval(tick);
       status.remove();
       wrap.classList.remove('pending');
-      if (answered) out.set(history[history.length - 1].content); // 오류면 오류 글을 그대로 둠 (앞 답으로 덮지 않게)
+      if (answered) { out.set(history[history.length - 1].content); out.time(history[history.length - 1].ms); } // 오류면 오류 글을 그대로 둠 (앞 답으로 덮지 않게)
       saveHist(); busy = null; send.classList.remove('busy'); send.title = '보내기';
     }
   }

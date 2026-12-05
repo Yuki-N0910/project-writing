@@ -298,6 +298,9 @@ window.addEventListener('keydown', e => { if (drag?.on && e.key === 'Escape') { 
 /* ───────────── 메뉴 / 모달 ───────────── */
 function openMenu(anchor, items) {
   const m = $('#menu');
+  // 설정 같은 창이 열려 있으면 그 창 안에 띄움 (창이 맨 위 층이라 밖에 두면 창 뒤에 가려짐)
+  const host = $('#modal').open ? $('#modal') : document.body;
+  if (m.parentElement !== host) host.append(m);
   m.replaceChildren(...items.map(it => it === '-' ? el('hr') : it instanceof Node ? it : el('button', {
     class: it.danger ? 'danger' : '', text: it.label,
     onclick: () => { closeMenu(); it.run(); },
@@ -670,14 +673,26 @@ function splitNote(raw) {
 const joinNote = (syn, trt) => trt ? `${syn}\n\n${TRT_MARK}\n${trt}` : syn;
 const withMark = raw => { const { syn, trt } = splitNote(raw); return `${syn}\n${TRT_MARK}\n${trt}`; }; // 폴더 화면엔 늘 구분 줄 (사이 빈 줄 없이, 간격은 화면에서만)
 // 폴더 화면 편집기: 구분 줄은 '트리트먼트' 가로선으로 그리고, 지우거나 그 줄에 글을 쓸 수 없게 막음
+// 빈 칸에 보이는 정의 (작가의 AI 지침 md에 정의가 있으면 그 문장으로 바꿀 자리)
+const NOTE_HINT = {
+  syn: '시놉시스: 이야기 전체를 짧게 요약해요. 누가 무엇을 원하고, 어떤 갈등을 거쳐, 어떻게 끝나는지 결말까지 한두 단락으로 적어요.',
+  trt: '트리트먼트: 시놉시스를 사건 순서대로 풀어 써요. 주요 장면을 차례대로, 흐름과 분위기가 보이게 산문으로 적어요.',
+};
+const divEl = label => { const d = document.createElement('span'); d.className = 'cm-trt-div'; d.append(Object.assign(document.createElement('span'), { textContent: label })); return d; };
 class TrtDivider extends WidgetType {
-  toDOM() { const d = document.createElement('span'); d.className = 'cm-trt-div'; d.append(Object.assign(document.createElement('span'), { textContent: '트리트먼트' })); return d; }
+  toDOM() { return divEl('Treatment'); }
   eq() { return true; }
   ignoreEvent() { return false; }
 }
-class TrtPlaceholder extends WidgetType {
-  toDOM() { return Object.assign(document.createElement('span'), { className: 'cm-trt-ph', textContent: '트리트먼트를 적어봅시다' }); }
+// 맨 위 'Synopsis' 구분선: 글자가 아니라 화면에만 있는 머리줄
+class SynHead extends WidgetType {
+  toDOM() { const d = document.createElement('div'); d.className = 'cm-syn-head'; d.append(divEl('Synopsis')); return d; }
   eq() { return true; }
+}
+class NotePlaceholder extends WidgetType {
+  constructor(text) { super(); this.text = text; }
+  toDOM() { return Object.assign(document.createElement('span'), { className: 'cm-trt-ph', textContent: this.text }); }
+  eq(o) { return o.text === this.text; }
 }
 const findMark = doc => { for (let i = 1; i <= doc.lines; i++) { const l = doc.line(i); if (l.text.replace(/[ \t]+$/, '') === TRT_MARK) return l; } return null; };
 const trtDeco = StateField.define({
@@ -687,8 +702,10 @@ const trtDeco = StateField.define({
 });
 function buildTrtDeco(doc) {
   const l = findMark(doc); if (!l) return Decoration.none;
-  const r = [Decoration.line({ class: 'cm-trt-line' }).range(l.from), Decoration.replace({ widget: new TrtDivider() }).range(l.from, l.to)];
-  if (!doc.sliceString(l.to + 1).trim()) r.push(Decoration.widget({ widget: new TrtPlaceholder(), side: 1 }).range(doc.length));
+  const r = [Decoration.widget({ widget: new SynHead(), side: -1, block: true }).range(0)];
+  if (!doc.sliceString(0, Math.max(0, l.from - 1)).trim()) r.push(Decoration.widget({ widget: new NotePlaceholder(NOTE_HINT.syn), side: 1 }).range(0));
+  r.push(Decoration.line({ class: 'cm-trt-line' }).range(l.from), Decoration.replace({ widget: new TrtDivider() }).range(l.from, l.to));
+  if (!doc.sliceString(l.to + 1).trim()) r.push(Decoration.widget({ widget: new NotePlaceholder(NOTE_HINT.trt), side: 1 }).range(doc.length));
   return Decoration.set(r, true);
 }
 // 구분선을 누르면 시놉시스 끝으로
@@ -977,7 +994,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.2.3';
+const APP_VERSION = '1.2.4';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1398,6 +1415,36 @@ function syncLabel() {
 const isTouchDevice = () => /iPhone|iPad|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 // 설정 공용 조각
 const ICON_GUIDE = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5h6l3 3v10H5z"/><path d="M11 2.5v3h3M7.5 9h4M7.5 11.5h4"/></svg>';
+// 연결할 수 있는 서비스. 항목이 바뀌면 여기만 고침
+const CONNECTIONS = [
+  { key: 'writer.apiKey', name: 'Anthropic', use: 'AI 대화', what: 'API 키', placeholder: 'sk-ant-…', shared: true,
+    why: '오른쪽 AI 탭에서 Claude와 대화할 때 써요. console.anthropic.com → API Keys에서 만든 키(sk-ant-…)를 붙여 넣으세요. 쓴 만큼 Anthropic 계정으로 요금이 나가요.',
+    badMsg: '키가 맞지 않아요. 복사할 때 빠진 글자가 없는지 확인해 주세요.',
+    async verify(v) {
+      const r = await fetch('https://api.anthropic.com/v1/models?limit=1', { headers: { 'x-api-key': v, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' } });
+      return r.ok ? true : r.status === 401 || r.status === 403 ? false : null;
+    },
+    onSave: () => chat?.render() },
+  { key: 'writer.ghToken', name: 'GitHub', use: '배포 알림', what: '토큰', placeholder: 'github_pat_…', shared: true,
+    why: '새 버전이 올라가는 중인지 확인해서 아래 바에 ‘Update v…’를 띄울 때 써요. 이 앱 저장소의 Actions를 읽기만 하는 토큰이면 돼요. 없어도 앱은 그대로 쓸 수 있어요.',
+    badMsg: '토큰이 맞지 않거나 만료됐어요. GitHub에서 새로 만들어 붙여 넣어 주세요.',
+    async verify(v) {
+      if (!repo) return null;
+      const r = await fetch(`https://api.github.com/repos/${repo}`, { headers: { Authorization: `Bearer ${v}` }, cache: 'no-store' });
+      return r.ok ? true : r.status === 401 ? false : null;
+    },
+    onSave: () => { deployEtag = null; deployTokenBad = false; } },
+  { key: 'writer.clientId', name: '구글 로그인', use: '드라이브 동기화', what: 'OAuth 클라이언트 ID', placeholder: '…apps.googleusercontent.com', shared: false, fixed: true, // 앱에 기본 ID가 있어 끊기 없음
+    why: '구글 드라이브에 로그인해서 원고를 저장하고 기기끼리 맞출 때 써요. 앱에 기본 ID가 들어 있어서 보통은 건드릴 필요가 없고, 직접 만든 OAuth 클라이언트 ID(…apps.googleusercontent.com)를 쓸 때만 바꿔요.',
+    badMsg: '클라이언트 ID 모양이 아니에요. 끝이 .apps.googleusercontent.com 인지 확인해 주세요.',
+    async verify(v) { return /\.apps\.googleusercontent\.com$/.test(v); } },
+];
+function setConn(sv, v) {
+  if (v) { localStorage.setItem(sv.key, v); localStorage.removeItem('writer.cleared.' + sv.key); }
+  else { localStorage.removeItem(sv.key); if (sv.shared) localStorage.setItem('writer.cleared.' + sv.key, '1'); }
+  if (sv.shared) { localStorage.setItem('writer.settingsPending', '1'); sync.soon(100); }
+  sv.onSave?.(v);
+}
 const ICON_CHEV = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4.5 11.5 9 7 13.5"/></svg>';
 const ICON_SAVE = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v9M5.5 8 9 11.5 12.5 8M3 13v1.5c0 .6.4 1 1 1h10c.6 0 1-.4 1-1V13"/></svg>';
 const ICON_OPEN = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11.5v-9M5.5 6 9 2.5 12.5 6M3 13v1.5c0 .6.4 1 1 1h10c.6 0 1-.4 1-1V13"/></svg>';
@@ -1458,7 +1505,7 @@ async function openSettings() {
   const cats = [
     { id: 'account', title: '계정·동기화', sub: [LABEL[s0.state], deviceName()].filter(Boolean).join(' · '), build: done => [
       connected ? null : group('구글 드라이브', actRow('구글 드라이브 연결', ICON_CHEV, () => { done(); connectDrive(false); })),
-      group('이 기기', row('이 기기 이름', devName), row('동기화 대기', idle)),
+      group('이 기기', row('이 기기 이름', devName), row('동기화 대기', idle), el('p', { class: 'set-desc', text: '타이핑이 멈추고 얼마 후에 저장할지 정해요.' })),
     ] },
     { id: 'view', title: '화면', sub: '테마 · 글자 · 본문 폭 · 앱 아이콘', icon: ICON_SET_VIEW, build: () => [
       group('테마', themeButtons()),
@@ -1479,13 +1526,69 @@ async function openSettings() {
       isTouchDevice() ? null : group('가져오기', actRow('Scrivener 가져오기', ICON_OPEN, () => { done(); $('#scriv-dir').click(); })),
     ] },
     // 키와 토큰: 드라이브 '앱 설정.json'으로 자동으로 들어오니 평소엔 들어갈 일이 거의 없음
-    { id: 'keys', title: '연결 키', sub: '구글 · GitHub · Anthropic', icon: ICON_SET_KEY, warn: deployTokenBad, build: () => [
-      group(null,
-        row('구글 OAuth 클라이언트 ID', field('writer.clientId', { placeholder: '…apps.googleusercontent.com' })),
-        row('GitHub 읽기 토큰', field('writer.ghToken', { type: 'password', placeholder: 'github_pat_…', shared: true, onSave: () => { deployEtag = null; deployTokenBad = false; } })),
-        row('Anthropic API 키', field('writer.apiKey', { type: 'password', placeholder: 'sk-ant-…', shared: true, onSave: () => chat?.render() }))),
-    ] },
+    { id: 'keys', title: '연결', sub: 'Anthropic · GitHub · 구글', icon: ICON_SET_KEY, warn: deployTokenBad, build: () => [connections()] },
   ];
+  // 연결: 키 값은 어디에도 안 보이고 상태만. 줄을 누르면 작은 창에서 붙여 넣기·끊기. 아직 안 쓰는 서비스는 + 에서
+  function connections() {
+    const box = el('div', { class: 'set-group' });
+    const state = {}; // key → true(확인됨) | false(맞지 않음) | null(확인 못 함) | 'checking'
+    const check = async sv => {
+      const v = localStorage.getItem(sv.key); if (!v) return;
+      state[sv.key] = 'checking'; draw();
+      let ok = null; try { ok = await sv.verify(v); } catch { ok = null; }
+      state[sv.key] = ok; draw();
+    };
+    function draw() {
+      const on = CONNECTIONS.filter(sv => localStorage.getItem(sv.key));
+      const off = CONNECTIONS.filter(sv => !localStorage.getItem(sv.key));
+      const plus = off.length ? el('button', { type: 'button', class: 'icon set-plus', title: '연결 추가', 'aria-label': '연결 추가' }, svgEl('<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9 4v10M4 9h10"/></svg>')) : null;
+      if (plus) plus.onclick = e => { e.preventDefault(); openMenu(plus, off.map(sv => ({ label: `${sv.name} · ${sv.use}`, run: () => sheet(sv) }))); };
+      const rowFor = sv => {
+        const st = state[sv.key];
+        const bad = st === false || (sv.key === 'writer.ghToken' && deployTokenBad);
+        const b = el('button', { type: 'button', class: 'set-conn' },
+          el('span', { class: 'set-txt' }, el('span', { class: 'set-conn-name', text: sv.name }), el('span', { class: 'set-sub', text: sv.use })),
+          el('span', { class: 'set-conn-st' + (bad ? ' todo' : ''), text: st === 'checking' ? '확인 중' : bad ? '연결하기' : '연결됨' }),
+          svgEl(ICON_CHEV, 'set-chev'));
+        b.onclick = e => { e.preventDefault(); sheet(sv); };
+        return b;
+      };
+      box.replaceChildren(
+        el('div', { class: 'set-group-head' }, el('h4', { text: '연결된 서비스' }), plus),
+        on.length ? el('div', { class: 'set-card' }, ...on.map(rowFor)) : el('p', { class: 'set-note', text: '아직 연결한 서비스가 없어요. + 를 눌러 추가하세요.' }),
+        el('p', { class: 'set-note', text: 'Anthropic·GitHub 연결은 드라이브를 통해 모든 기기에 자동으로 공유돼요.' }));
+    }
+    // 연결 창: 왜 필요한지 설명 + 붙여 넣기. 바깥을 누르면 닫힘
+    function sheet(sv) {
+      const has = !!localStorage.getItem(sv.key);
+      const inp = el('input', { type: 'password', placeholder: sv.placeholder, autocomplete: 'off', spellcheck: 'false', 'aria-label': `${sv.name} ${sv.what}` });
+      const msg = el('p', { class: 'set-sheet-msg', hidden: '' });
+      const wrap = el('div', { class: 'set-sheet-wrap' });
+      const close = () => { wrap.classList.add('out'); setTimeout(() => wrap.remove(), 180); };
+      const save = async () => {
+        const v = inp.value.trim(); if (!v) { inp.focus(); return; }
+        msg.hidden = false; msg.className = 'set-sheet-msg'; msg.textContent = '확인 중…';
+        let ok = null; try { ok = await sv.verify(v); } catch { ok = null; }
+        if (ok === false) { msg.className = 'set-sheet-msg bad'; msg.textContent = sv.badMsg; return; }
+        setConn(sv, v); state[sv.key] = ok; close(); draw();
+      };
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+      const card = el('div', { class: 'set-sheet', role: 'dialog', 'aria-label': `${sv.name} 연결` },
+        el('h3', { text: `${sv.name} 연결` }),
+        el('p', { class: 'set-sheet-why', text: sv.why }),
+        inp, msg,
+        el('div', { class: 'set-card' },
+          actRow(has ? '새 키로 바꾸기' : '연결하기', ICON_CHEV, save),
+          has && !sv.fixed ? actRow('연결 끊기', ICON_CHEV, () => { setConn(sv, ''); delete state[sv.key]; close(); draw(); }) : null));
+      wrap.append(card);
+      wrap.addEventListener('pointerdown', e => { if (e.target === wrap) close(); });
+      $('#modal-form').append(wrap); // 설정 창 안에서 입력칸 모양을 같이 씀 (엔터는 위에서 막아 창이 닫히지 않음)
+      setTimeout(() => inp.focus(), 60);
+    }
+    draw();
+    CONNECTIONS.forEach(check);
+    return box;
+  }
   const wideMq = matchMedia('(min-width: 840px)');
   let cur = wideMq.matches ? 'view' : null, root = null, doneFn = null, built = {};
   // 세부 내용은 한 번만 만들어 둠 (입력 중인 값·슬라이더가 화면 전환에도 그대로)
