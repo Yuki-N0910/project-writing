@@ -5,6 +5,7 @@ import { store, uid, countChars, deviceName } from './store.js';
 import { db } from './db.js';
 import { drive, AuthError } from './drive.js';
 import { mergeLog } from './writing.js';
+import { mergeChat } from './talkdata.js';
 
 let running = null;
 let again = false;
@@ -17,7 +18,11 @@ function setStatus(state, detail = '') {
   statusListeners.forEach(fn => fn(status));
 }
 
-const fileName = n => (n.type !== 'doc' ? n.title : n.note && n.parentId == null ? `${n.title}.md` : `${n.title}.txt`); // AI 지침은 .md
+const fileName = n => (n.type !== 'doc' ? n.title : n.chatOf ? `${n.title}.json` : n.note && n.parentId == null ? `${n.title}.md` : `${n.title}.txt`); // AI 지침은 .md, Talk 대화 기록은 .json
+// Talk: 드라이브 파일 속성 ↔ 노드 (인물 성별·얼굴·참고 원고 범위, 대화 기록이 누구 것인지)
+const talkProps = n => ({ talk: n.talk ? '1' : '', char: n.char ? '1' : '', chatOf: n.chatOf || '', gender: n.gender || '', seed: n.seed || '', rfrom: n.rfrom || '', rto: n.rto || '' });
+const talkFromProps = (n, p) => { n.talk = p.talk === '1'; n.char = p.char === '1'; n.chatOf = p.chatOf || null; n.gender = p.gender || ''; n.seed = p.seed || ''; n.rfrom = p.rfrom || null; n.rto = p.rto || null; };
+const stripExt = name => name.replace(/\.(txt|md|json)$/, '');
 const stamp = () => new Date().toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 async function conflictCopy(local, remoteText, editor) {
@@ -41,6 +46,11 @@ const setBase = (id, text) => db.setMeta('base:' + id, text);
 //  - 같은 곳을 다르게 고쳤을 때만 → 사본
 async function resolve(node, remoteText, mine, editor) {
   if (remoteText === mine) return 'same';
+  if (node.chatOf) { // Talk 대화 기록: 양쪽 메시지를 id로 합침 (사본을 만들지 않음)
+    const merged = mergeChat(mine, remoteText);
+    if (merged === remoteText) { await store.applyRemote(node, remoteText); await setBase(node.id, remoteText); store.notify('remote', node.id); return 'theirs'; }
+    await store.applyRemote(node, merged); node.dirty = true; await store.applyRemote(node); store.notify('remote', node.id); return 'merged';
+  }
   const base = await getBase(node.id);
   if (base != null && remoteText === base) return 'mine';
   if (base != null && mine === base) { await store.applyRemote(node, remoteText); await setBase(node.id, remoteText); store.notify('remote', node.id); return 'theirs'; }
@@ -81,12 +91,13 @@ async function pull(rootId) {
       local = {
         id: p.lid && !store.get(p.lid) ? p.lid : uid(), parentId: null,
         type: p.type === 'folder' ? 'folder' : 'doc',
-        title: p.type === 'folder' ? f.name : f.name.replace(/\.(txt|md)$/, ''),
+        title: p.type === 'folder' ? f.name : stripExt(f.name),
         order: Number(p.order) || 0, updatedAt: Date.parse(f.modifiedTime) || Date.now(),
         origin: p.origin || '', createdAt: Number(p.created) || Date.parse(f.createdTime) || 0,
         dirty: false, deleted: false, remoteId: f.id, remoteVersion: f.version,
         chars: Number(p.chars) || 0, hasContent: false, icon: p.icon || '', color: p.color || '', note: p.note === '1',
       };
+      talkFromProps(local, p);
       touched.push([local, f]);
       byRemote.set(f.id, local);
       continue;
@@ -96,9 +107,9 @@ async function pull(rootId) {
     if (!local.createdAt) { local.createdAt = Number(p.created) || Date.parse(f.createdTime) || 0; if (local.createdAt) await store.applyRemote(local); }
     if (f.version === local.remoteVersion) continue;
     if (!local.dirty) {
-      local.title = local.type === 'folder' ? f.name : f.name.replace(/\.(txt|md)$/, '');
+      local.title = local.type === 'folder' ? f.name : stripExt(f.name);
       local.order = Number(p.order) || local.order;
-      local.icon = p.icon || ''; local.color = p.color || ''; local.note = p.note === '1';
+      local.icon = p.icon || ''; local.color = p.color || ''; local.note = p.note === '1'; talkFromProps(local, p);
       await db.setMeta('btitle:' + local.id, local.title);
       local.chars = Number(p.chars) || local.chars;
       local.remoteVersion = f.version;
@@ -113,7 +124,7 @@ async function pull(rootId) {
         await resolve(local, remoteText, mine ?? '', p.editor);
       }
       // 제목: 내가 안 바꿨고 드라이브 쪽만 바뀌었으면 드라이브 제목을 받음
-      const remoteTitle = local.type === 'folder' ? f.name : f.name.replace(/\.(txt|md)$/, '');
+      const remoteTitle = local.type === 'folder' ? f.name : stripExt(f.name);
       if (remoteTitle !== local.title && local.title === (await db.getMeta('btitle:' + local.id))) { local.title = remoteTitle; await db.setMeta('btitle:' + local.id, remoteTitle); }
       local.remoteVersion = f.version;
       await store.applyRemote(local);
@@ -211,7 +222,7 @@ async function push(rootId) {
     const parentRemote = n.parentId ? store.get(n.parentId)?.remoteId : rootId;
     if (!parentRemote) continue; // 부모가 아직 안 올라감: 다음 동기화 때
     const props = { lid: n.id, type: n.type, order: String(n.order), chars: String(n.chars || 0), origin: n.origin || '', created: String(n.createdAt || ''), editor: deviceName(),
-      icon: n.icon || '', color: n.color || '', note: n.note ? '1' : '' };
+      icon: n.icon || '', color: n.color || '', note: n.note ? '1' : '', ...talkProps(n) };
     let text = n.type === 'doc' && n.hasContent ? (await db.getContent(n.id)) ?? '' : undefined;
     let r;
     if (!n.remoteId) {
@@ -329,7 +340,7 @@ export const sync = {
       if (remoteText == null || f.version === n.remoteVersion) return; // 그사이 전체 동기화가 이미 받았으면 끝
       if (this.beforeRun) await this.beforeRun(); // 확인하는 사이 친 글자를 먼저 저장
       const p = f.appProperties || {};
-      const remoteTitle = f.name.replace(/\.(txt|md)$/, '');
+      const remoteTitle = stripExt(f.name);
       if (!n.dirty) {
         n.title = remoteTitle; await db.setMeta('btitle:' + n.id, remoteTitle);
         n.chars = Number(p.chars) || n.chars; n.remoteVersion = f.version; n.hasContent = true;

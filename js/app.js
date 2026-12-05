@@ -1,9 +1,10 @@
-import { store, countChars, deviceName } from './store.js';
+import { store, countChars, deviceName, isHidden } from './store.js';
 import { sync, merge3 } from './sync.js';
 import { drive, redirectUri } from './drive.js';
 import { initChat, chatPrefs, MODELS } from './chat.js';
 import { readScrivener } from './scriv.js';
 import { images, IMG_RE } from './images.js';
+import { initTalk } from './talk.js';
 import { autoPairs, curlyQuote, replaceAt, findAll, localDay, daySum } from './writing.js';
 import { EditorView, EditorState, StateField, StateEffect, Transaction, Decoration, WidgetType, keymap, drawSelection, history, historyKeymap, defaultKeymap, search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches } from './vendor-cm.js';
 
@@ -1102,7 +1103,7 @@ async function flush(seg) {
     const node = store.noteOf(seg.noteFor) || await store.createNote(seg.noteFor);
     seg.id = node.id;
   }
-  const node = store.get(seg.id), before = node && !node.note ? node.chars || 0 : null;
+  const node = store.get(seg.id), before = node && !isHidden(node) ? node.chars || 0 : null;
   await store.setText(seg.id, text);
   // 집필 기록: 이 기기에서 직접 늘린 만큼. 다른 기기 글을 받으면 그때 이미 문서 글자 수(before)가 받은 글 기준이라 그 몫은 안 셈
   if (before != null) addWritten(workOf(seg.id), (store.get(seg.id)?.chars || 0) - before);
@@ -1112,7 +1113,7 @@ async function flush(seg) {
   updateCounts();
   sync.soon();
 }
-async function flushAll() { await Promise.all(ui.segs.map(flush)); }
+async function flushAll() { await Promise.all([...ui.segs.map(flush), talk?.flush()]); }
 
 function select(id, { focusEditor = true } = {}) {
   ui.focusEditor = focusEditor;
@@ -1278,7 +1279,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.6.2';
+const APP_VERSION = '1.7.0';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1379,7 +1380,18 @@ function applyLayout() {
   applyingLayout = true;
   try {
     // 저장된 배치대로. 배치에 없는 탭(새로 생긴 Treatment 등)은 숨겨 두고 ⋯ 메뉴에서 꺼냄
-    const saved = JSON.parse(localStorage.getItem('writer.panels') || 'null') || { right: ['synopsis', 'ai'], left: [] };
+    const saved = JSON.parse(localStorage.getItem('writer.panels') || 'null') || { right: ['synopsis', 'talk', 'ai'], left: [] };
+    // 1.7.0: Talk 탭이 생김 → 배치에 없으면 한 번, 오른쪽 사이드바 Treatment(없으면 Synopsis) 아래에 넣음
+    if (!localStorage.getItem('writer.talkPlaced')) {
+      localStorage.setItem('writer.talkPlaced', '1');
+      const inAny = ['left', 'right', 'hidden'].some(k => (saved[k] || []).includes('talk'));
+      if (!inAny) {
+        saved.right ||= [];
+        const at = ['treatment', 'synopsis'].map(x => saved.right.indexOf(x)).find(i => i >= 0);
+        saved.right.splice(at == null ? 0 : at + 1, 0, 'talk');
+        localStorage.setItem('writer.panels', JSON.stringify(saved));
+      }
+    }
     if (saved.pos && typeof saved.pos === 'object') panelPos = saved.pos;
     ensureNotePanels();
     const seen = new Set();
@@ -1405,6 +1417,7 @@ function setupPanels() {
   // 접기: AI는 원래 접기 그대로, Synopsis·Treatment(와 직접 만든 구역 탭)도 같은 모양
   wireNotePanel(panelEl('synopsis'), 'writer.synFolded');
   wireNotePanel(panelEl('treatment'), 'writer.trtFolded');
+  wireNotePanel(panelEl('talk'), 'writer.talkFolded');
   $('#chat .panel-more').addEventListener('click', e => { e.stopPropagation(); openPanelMenu(e.currentTarget); });
   // 끌어서 놓은 직후의 클릭은 접기로 받지 않음
   $('#chat-fold').addEventListener('click', e => {
@@ -1413,8 +1426,8 @@ function setupPanels() {
   }, true);
   applyLayout();
 }
-// 탭 목록: 메모 구역(Synopsis, Treatment, 직접 만든 구역) 다음에 AI
-const panelNames = () => [...noteSections().map(x => [x.panel, x.label]), ['ai', 'AI']];
+// 탭 목록: 메모 구역(Synopsis, Treatment, 직접 만든 구역) 다음에 Talk, AI
+const panelNames = () => [...noteSections().map(x => [x.panel, x.label]), ['talk', 'Talk'], ['ai', 'AI']];
 const panelIds = () => panelNames().map(x => x[0]);
 function wireNotePanel(p, key) {
   const fold = (f, user, init) => { p.classList.toggle('folded', f); p.querySelector('.caret').classList.toggle('open', !f); localStorage.setItem(key, f ? '1' : ''); if (!init) updateDocks({ user }); };
@@ -1476,7 +1489,7 @@ function openPanelMenu(btn) {
           const order = panelIds();
           ref = [...d.querySelectorAll(':scope > .panel')].find(q => order.indexOf(q.dataset.panel) > order.indexOf(id)) || null;
         }
-        d.insertBefore(p, ref || null); p.classList.remove('folded'); p.querySelector('.caret')?.classList.add('open'); if (id === 'synopsis') localStorage.setItem('writer.synFolded', ''); else if (id === 'treatment') localStorage.setItem('writer.trtFolded', ''); else if (id === 'ai') localStorage.setItem('writer.chatFolded', ''); else localStorage.setItem('writer.fold.' + id, ''); }
+        d.insertBefore(p, ref || null); p.classList.remove('folded'); p.querySelector('.caret')?.classList.add('open'); if (id === 'synopsis') localStorage.setItem('writer.synFolded', ''); else if (id === 'treatment') localStorage.setItem('writer.trtFolded', ''); else if (id === 'talk') localStorage.setItem('writer.talkFolded', ''); else if (id === 'ai') localStorage.setItem('writer.chatFolded', ''); else localStorage.setItem('writer.fold.' + id, ''); }
       updateDocks({ user: true }); synopsis.load();
     };
     return b;
@@ -1541,6 +1554,21 @@ async function deleteNoteSection(name) {
   undo.docAfter = seg?.view ? seg.view.state.doc.toString() : null;
   lastTabDelete = undo;
   synopsis.load();
+}
+// 1.7.0: 인물 정리는 Talk로 옮겨 감 → 직접 만든 'Characters' 칸이 모든 폴더 메모에서 비어 있으면 그 칸과 탭을 없앰 (한 번만)
+async function migrateCharacters() {
+  if (localStorage.getItem('writer.charsMigrated')) return;
+  const x = noteSections().find(s => s.custom && s.label.toLowerCase() === 'characters');
+  if (!x) { localStorage.setItem('writer.charsMigrated', '1'); return; }
+  for (const n of store.all().filter(m => m.note && !m.deleted && m.parentId != null)) {
+    if ((splitNote(await store.getText(n.id))[x.id] || '').trim()) { localStorage.setItem('writer.charsMigrated', '1'); return; } // 쓴 게 있으면 그대로 둠
+  }
+  localStorage.setItem('writer.charsMigrated', '1');
+  let list = []; try { list = JSON.parse(localStorage.getItem('writer.noteSections') || '[]'); } catch {}
+  localStorage.setItem('writer.noteSections', JSON.stringify(list.filter(v => v !== x.label)));
+  panelEl(x.panel)?.remove(); notePanelReg.delete(x.panel); delete foldPanel[x.panel]; delete panelPos[x.panel]; localStorage.removeItem('writer.fold.' + x.panel);
+  updateDocks({ user: true }); noteSectionsChanged();
+  localStorage.setItem('writer.settingsPending', '1'); sync.soon(800);
 }
 const panelLine = el('div', { class: 'drop-line', id: 'panel-line', hidden: '' }); document.body.append(panelLine);
 function panelTarget(x, y) {
@@ -1607,7 +1635,7 @@ document.addEventListener('touchmove', e => { if (panelDrag?.on) e.preventDefaul
    폴더1 > 폴더2 > 문서면 폴더2 것만. 폴더를 고르면 그 폴더 것 */
 function notePanel({ ta, label, empty, part, name }) {
   let folderId = null, timer = null, pending = false;
-  const folderFor = n => !n || n.deleted || n.note ? null : n.type === 'folder' ? n.id : n.parentId;
+  const folderFor = n => !n || n.deleted || isHidden(n) ? null : n.type === 'folder' ? n.id : n.parentId;
   async function save() {
     clearTimeout(timer); timer = null;
     if (!pending || !folderId) { pending = false; return; }
@@ -1654,7 +1682,7 @@ const notePanels = [
 ];
 const allNotePanels = () => [...notePanels, ...notePanelReg.values()];
 const synopsis = {
-  load: () => Promise.all(allNotePanels().map(x => x.load())),
+  load: () => { talk?.onSelect(); return Promise.all(allNotePanels().map(x => x.load())); }, // Talk도 작품이 바뀌면 다시
   refresh: () => allNotePanels().forEach(x => x.refresh()),
   save: () => Promise.all(allNotePanels().map(x => x.save())),
 };
@@ -1712,7 +1740,7 @@ function aiOutline(rootId, max = 1500) {
 const findNode = ({ id, title }) => {
   if (id && store.get(id) && !store.get(id).deleted) return store.get(id);
   if (!title) return null;
-  const all = store.all().filter(n => !n.deleted && !n.note && n.id !== TRASH);
+  const all = store.all().filter(n => !n.deleted && !isHidden(n) && n.id !== TRASH); // AI 도구: 숨은 노드(메모·Talk)는 빼고
   const t = title.trim();
   return all.find(n => n.title === t) || all.find(n => n.title.replace(/\s+/g, '') === t.replace(/\s+/g, '')) || all.find(n => n.title.includes(t)) || null;
 };
@@ -2391,6 +2419,19 @@ makeResizer($('#rz-chat'), { axis: 'y', cssVar: '--chat-h', key: 'writer.chatH',
 makeResizer($('#rz-rside'), { axis: 'x', cssVar: '--rside-w', key: 'writer.rsideW', def: 300, invert: true,
   min: () => 220, max: () => Math.max(240, Math.min(520, innerWidth - 560)), target: () => $('#rside') });
 setupPanels();
+// Talk: 작품마다 인물과 대화 (talk.js)
+var talk = initTalk({
+  el, $, svgEl, SVG, ICON_CHECK, openMenu, closeMenu, modal, confirmBox, ask, segButtons, noteMiniEditor, openSettings,
+  workOf: id => workOf(id === undefined ? ui.selected : id),
+  showPanel: () => { // 인물을 추가하면 Talk 탭이 보이게
+    const p = panelEl('talk');
+    if (p.parentElement.id === 'panel-store') { const d = $('#dock-right'), ref = panelEl('treatment')?.parentElement === d ? panelEl('treatment').nextElementSibling : null; d.insertBefore(p, ref); }
+    if (p.classList.contains('folded')) foldPanel.talk(false, true);
+    updateDocks({ user: true });
+    if (!rsideOpen() && p.parentElement.id === 'dock-right') setRside(true);
+  },
+});
+migrateCharacters();
 
 /* ───────────── 아이패드: 편집 중 두 손가락 터치로 뜨는 편집 메뉴 막기 ───────────── */
 // 두 번째 손가락이 닿는 순간의 기본 동작을 막고, 그 직후 뜨려는 메뉴도 막는다. 한 손가락 스크롤·길게 누르기는 그대로.
@@ -2854,7 +2895,7 @@ const writtenOn = (w, d) => Math.max(0, daySum(readObj('writer.writeLog')[w]?.[d
 // 지금 열린 문서에서 아직 저장 안 된 만큼
 function unsavedDelta(w) {
   let t = 0;
-  for (const s of ui.segs) { const n = store.get(s.id); if (s.loaded && s.pending && n && !n.note && workOf(n.id) === w) t += countChars(s.get()).withSpaces - (n.chars || 0); }
+  for (const s of ui.segs) { const n = store.get(s.id); if (s.loaded && s.pending && n && !isHidden(n) && workOf(n.id) === w) t += countChars(s.get()).withSpaces - (n.chars || 0); }
   return t;
 }
 const todayWritten = w => Math.max(0, daySum(readObj('writer.writeLog')[w]?.[localDay()]) + unsavedDelta(w));
