@@ -8,6 +8,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Writing something">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<script>if(navigator.standalone)document.documentElement.classList.add("standalone");</script>
 <script>try{const t=localStorage.getItem("writer.theme");if(t&&t!=="auto")document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">

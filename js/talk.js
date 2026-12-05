@@ -800,6 +800,7 @@ export function initTalk(h) {
   }
   
   // 원고에서 인물 찾기 / 분석 이어서
+  const RESUME_KEY = 'writer.anaResume';
   async function findPeople(w, { range = null, more = false, repick = false } = {}) {
     if (ana.has(w)) return;
     anaErr.delete(w); anaWarn.delete(w);
@@ -808,6 +809,8 @@ export function initTalk(h) {
     if (!range) range = plot ? { rfrom: plot.rfrom || null, rto: more ? null : plot.rto || null } : { rfrom: null, rto: null };
     const release = keepAwake();
     let state = null;
+    // 도중에 앱이 꺼지거나 새로고침되면 다음에 열 때 이어서 (읽은 묶음은 메모에 있어 남은 것만 읽음)
+    try { localStorage.setItem(RESUME_KEY, JSON.stringify({ w, range, more, repick })); } catch {}
     try {
       const r = await readBook(w, range);
       if (!r) return;
@@ -890,7 +893,7 @@ export function initTalk(h) {
     } catch (e) {
       state ||= ana.get(w); // 읽는 중에 멈췄으면 아직 state를 못 받았음
       if (e.name !== 'AbortError') anaErr.set(w, `원고 분석이 ${state?.phase === 'read' ? `${state.done}/${state.total}에서 ` : ''}멈췄어요. ${e.message || ''}`.trim());
-    } finally { release(); state?.stopTick?.(); ana.delete(w); redrawAna(w); }
+    } finally { release(); state?.stopTick?.(); ana.delete(w); redrawAna(w); localStorage.removeItem(RESUME_KEY); }
   }
   const anaLine = st => (st.phase === 'pick' ? '읽은 내용에서 인물 고르는 중' : (st.phase === 'read' ? `원고 읽는 중 ${st.done}/${st.total}` : `줄거리와 인물 정리하는 중 ${st.done}/${st.total}`) + timeText(st));
   function anaView(w) {
@@ -1286,6 +1289,12 @@ export function initTalk(h) {
 
   render(); renderProfile();
   return {
+    // 앱을 열 때: 지난번 분석이 도중에 끊겼으면 이어서
+    resume() {
+      let j = null; try { j = JSON.parse(localStorage.getItem(RESUME_KEY) || 'null'); } catch {}
+      if (!j?.w || !store.get(j.w) || store.get(j.w).deleted) { localStorage.removeItem(RESUME_KEY); return; }
+      findPeople(j.w, { range: j.range, more: j.more, repick: j.repick });
+    },
     render,
     onSelect: () => { if (workOf() !== work) { room = null; render(); renderProfile(); } }, // 다른 작품 문서를 열면 그 작품의 Talk로
     flush: () => saveWho(true),

@@ -30,6 +30,10 @@ button:active, .row:active { transform: scale(0.97); }
 /* 회전 버그 원인이던 100vh/lvh 고정 높이는 제거. 화면에 딱 붙이고(inset:0), 페이지 자체는 스크롤·확대되지 않게 고정.
    (맨 아래 띠는 html 배경색을 본문색과 같게 해서 이어져 보이게 처리) */
 html, body { overflow: hidden; overscroll-behavior: none; height: 100%; height: 100dvh; }
+/* iOS·iPadOS 26 홈 화면 앱 버그(WebKit 301108): 반투명 상태바 + viewport-fit=cover면 문서가 화면보다 짧을 때 뷰포트를 상태바 높이만큼
+   짧게 주고 그 아래 띠는 아예 그리지 않음 → 문서를 화면 높이만큼 키우면 iOS가 뷰포트를 끝까지 줌. 100lvh 상한이라 다른 환경은 그대로 */
+@media (display-mode: standalone) { html { min-height: min(100lvh, calc(100% + env(safe-area-inset-top))); } }
+html.standalone { min-height: min(100lvh, calc(100% + env(safe-area-inset-top))); }
 body { position: fixed; inset: 0; width: 100%; }
 /* 상태바 아래 흐릿한 영역을 단색으로 덮음 */
 body::before { content: ""; position: fixed; z-index: 35; top: 0; left: 0; right: 0; height: var(--safe-top);

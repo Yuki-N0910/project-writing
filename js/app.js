@@ -1279,7 +1279,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.13.8';
+const APP_VERSION = '1.13.9';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1895,6 +1895,40 @@ function segButtons(opts, cur, onPick) {
   } })));
   return box;
 }
+// 업데이트: 새 버전은 저절로 바뀌지 않고, 여기서 '업데이트 설치'를 눌러야 적용됨
+const ICON_REFRESH = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 9a5.5 5.5 0 1 1-1.6-3.9M14.5 3v3.5H11"/></svg>';
+function updateGroup() {
+  const desc = el('p', { class: 'set-desc', text: '확인하는 중…' });
+  const b = actRow('업데이트 확인', ICON_REFRESH, () => (waiting ? install() : check()));
+  const label = b.querySelector('span');
+  let waiting = null, busy = false;
+  const remoteVer = () => fetch('version.json?_=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => j.version).catch(() => '');
+  const installed = reg => reg.waiting ? Promise.resolve(reg.waiting) : new Promise(ok => {
+    const sw = reg.installing; if (!sw) return ok(null);
+    const t = setTimeout(() => ok(null), 30000);
+    sw.addEventListener('statechange', () => { if (sw.state === 'installed') { clearTimeout(t); ok(reg.waiting || sw); } else if (sw.state === 'redundant') { clearTimeout(t); ok(null); } });
+  });
+  async function check() {
+    if (busy) return; busy = true; desc.textContent = '확인하는 중…';
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      if (reg && !reg.waiting) await reg.update().catch(() => {});
+      waiting = reg ? await installed(reg) : null;
+      const v = waiting ? await remoteVer() : '';
+      if (waiting) { label.textContent = '업데이트 설치'; desc.textContent = `새 버전${v ? ` (ver.${v})` : ''}이 있어요. ‘업데이트 설치’를 누르면 설치하고 다시 열어요.`; }
+      else { label.textContent = '업데이트 확인'; desc.textContent = `최신 버전입니다 (ver.${APP_VERSION})`; }
+    } catch { desc.textContent = '확인하지 못했어요. 인터넷 연결을 확인해 주세요.'; }
+    finally { busy = false; }
+  }
+  async function install() {
+    desc.textContent = '설치하는 중…';
+    await flushAll();
+    navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+    waiting.postMessage('skip');
+  }
+  check();
+  return el('div', { class: 'set-group' }, el('h4', { text: '업데이트' }), el('div', { class: 'set-card' }, b), desc);
+}
 async function openSettings() {
   const size = el('input', { type: 'range', min: '14', max: '28', value: localStorage.getItem('writer.fontSize') || '18' });
   const widthRange = el('input', { type: 'range', min: String(MEASURE_MIN), max: String(MEASURE_MAX), step: '10', value: String(measure()) });
@@ -1940,6 +1974,7 @@ async function openSettings() {
     { id: 'account', title: '계정·동기화', sub: [LABEL[s0.state], deviceName()].filter(Boolean).join(' · '), build: done => [
       connected ? null : group('구글 드라이브', actRow('구글 드라이브 연결', ICON_CHEV, () => { done(); connectDrive(false); })),
       group('이 기기', row('이 기기 이름', devName), row('동기화 대기', idle), el('p', { class: 'set-desc', text: '타이핑이 멈추고 얼마 후에 저장할지 정해요.' })),
+      updateGroup(),
     ] },
     { id: 'view', title: '화면', sub: '테마 · 글자 · 본문 폭 · 앱 아이콘', icon: ICON_SET_VIEW, build: () => [
       group('테마', themeButtons()),
@@ -2597,21 +2632,7 @@ $('#scrim').onclick = () => document.body.classList.remove('side-open');
 // iPadOS 26 버그: 화면 키보드가 닫힌 뒤 화면 높이가 줄어든 채로 남음 → 다시 계산시키기
 let vvTimer = null;
 // 회전하거나 앱으로 돌아왔을 때: 페이지가 밀리거나 확대된 채 남지 않게 원위치
-// iPadOS 홈 화면 앱: 화면은 끝까지인데 페이지 높이만 아래 안전 영역만큼 짧아지는 버그가 있음 (아래 바가 떠 보이고 밑에 빈 띠).
-// 전체 화면일 때 화면 높이와 창 높이 차이를 재서 그만큼 앱을 아래로 늘려 바를 맨 아래에 붙인다. 분할 화면·키보드일 때는 건드리지 않음.
-function fixBottomGap() {
-  let gap = 0;
-  if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) {
-    const land = innerWidth > innerHeight, a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
-    const W = land ? b : a, H = land ? a : b, d = H - innerHeight;
-    if (Math.abs(innerWidth - W) <= 2 && d > 0 && d <= 40) gap = d;
-  }
-  document.documentElement.style.setProperty('--gap', gap + 'px');
-}
-fixBottomGap();
-addEventListener('resize', fixBottomGap);
 function resetViewport() {
-  fixBottomGap();
   window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0;
   // 화면 전체 크기 요소를 한 번 숨겼다 보이면 iPadOS가 화면 높이를 다시 계산함 (높이가 줄어든 채 남는 버그 대책)
   const app = document.getElementById('app'), had = document.activeElement;
@@ -3188,20 +3209,11 @@ async function start() {
   sync.beforeRun = flushAll;
   sync.init();
   await sync.run();
+  talk.resume?.();
   if (narrow() && !ui.selected) document.body.classList.add('side-open');
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    const hadController = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
-    // 새 버전이 설치되면 한 번 새로고침해서 바로 적용 (입력 중인 내용은 먼저 저장)
-    let reloaded = false;
-    // 새 버전이 들어와도 쓰는 도중에는 새로고침하지 않음.
-    // (아이패드 홈 화면 앱은 열린 상태에서 새로고침하면 화면 높이를 잘못 잡아 아래 바가 올라가 보이는 버그가 있음)
-    // 앱을 나갔을 때(화면이 가려졌을 때) 조용히 새로고침해서, 다음에 열면 새 버전이 깨끗하게 뜸.
-    let pendingReload = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) pendingReload = true; });
-    document.addEventListener('visibilitychange', async () => {
-      if (document.visibilityState === 'hidden' && pendingReload && !reloaded) { reloaded = true; await flushAll(); location.reload(); }
-    });
+    // 새 버전은 설정 → 계정/동기화의 '업데이트 확인'에서 '업데이트 설치'를 눌러야만 적용 (분석·글쓰기 중 갑자기 새로고침되지 않게)
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   }
 }
 start();
