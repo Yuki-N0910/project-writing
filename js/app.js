@@ -1279,7 +1279,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.9.1';
+const APP_VERSION = '1.9.2';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1872,6 +1872,9 @@ function setConn(sv, v) {
   sv.onSave?.(v);
 }
 const ICON_CHEV = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4.5 11.5 9 7 13.5"/></svg>';
+// 밖으로 나가는 링크 (회색 선 아이콘)
+const ICON_EXT = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5H5.5A1.5 1.5 0 0 0 4 6.5v8A1.5 1.5 0 0 0 5.5 16h8a1.5 1.5 0 0 0 1.5-1.5V12M11 4h5v5M16 4l-7 7"/></svg>';
+const openExt = url => window.open(url, '_blank', 'noopener');
 const ICON_SAVE = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v9M5.5 8 9 11.5 12.5 8M3 13v1.5c0 .6.4 1 1 1h10c.6 0 1-.4 1-1V13"/></svg>';
 const ICON_OPEN = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11.5v-9M5.5 6 9 2.5 12.5 6M3 13v1.5c0 .6.4 1 1 1h10c.6 0 1-.4 1-1V13"/></svg>';
 const ICON_SET_VIEW = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="11" rx="2"/><path d="M7 17.5h6M10 14.5v3"/></svg>';
@@ -1943,8 +1946,14 @@ async function openSettings() {
       group('편집', row('본문 폭', widthRange, widthVal), row('커서 깜빡임', blink), row('타자기 스크롤', tw), el('p', { class: 'set-desc', text: '쓰고 있는 줄을 늘 화면 가운데에 둬요.' })),
       group('앱 아이콘', iconPicker()),
     ] },
-    { id: 'ai', title: 'AI', sub: '모델 · AI 지침', icon: ICON_SET_AI, build: done => [
+    { id: 'ai', title: 'AI', sub: chatPrefs.key() ? '모델 · 사용량 · AI 지침' : '모델 · AI 지침', icon: ICON_SET_AI, build: done => [
       group('모델', model),
+      // 연결된 AI가 Claude(Anthropic API 키)면: Claude Console의 사용량·비용·한도 페이지로 바로 (로그인된 브라우저에서 열림)
+      chatPrefs.key() ? group('Claude 사용량',
+        actRow('API 사용량', ICON_EXT, () => openExt('https://platform.claude.com/usage')),
+        actRow('비용', ICON_EXT, () => openExt('https://platform.claude.com/cost')),
+        actRow('한도 (Rate limits)', ICON_EXT, () => openExt('https://platform.claude.com/usage/limits')),
+        el('p', { class: 'set-desc', text: 'Claude Console이 브라우저에서 열려요. 로그인돼 있으면 바로 보여요.' })) : null,
       group('지침', actRow('AI 지침', ICON_CHEV, () => { done(); openGuide(); })),
     ] },
     { id: 'backup', title: '백업', sub: '저장 · 복원' + (isTouchDevice() ? '' : ' · Scrivener'), icon: ICON_SET_BACKUP, build: done => [
