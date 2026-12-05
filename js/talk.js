@@ -201,6 +201,7 @@ export function initTalk(h) {
     work = workOf();
     if (room && (!store.get(room) || store.get(room).deleted || workOf(room) !== work)) room = null;
     back.hidden = !room; addBtn.hidden = !!room || !work; setBtn.hidden = !room;
+    h.roomChanged?.(room); // 휴대폰: 대화방에 들어가고 나올 때 뒤로가기 기록
     $('#talk').classList.toggle('in-room', !!room); // AI 탭처럼: 대화방 안에선 'Talk' 대신 ‹ 제목
     title.replaceChildren();
     if (room && store.get(room).tk === 'plot') { // 줄거리: ‹ 줄거리 · 설정
@@ -451,6 +452,7 @@ export function initTalk(h) {
 
   async function openRoom(id) {
     anaWarn.delete(workOf(id)); // '정리하지 못한 인물' 안내는 대화방을 열면 거둠
+    h.showPanel?.(); // Talk 창이 닫혀 있으면 열고 (폴더 메모의 줄거리·인물 팝업에서 올 때)
     room = id; tab = 'talk'; await render();
     const c = store.get(id);
     if (c?.hello) { delete c.hello; await store.save(c, { silent: true }); if ((await store.getText(c.id)).trim()) opener(c); } // '원고에서 인물 찾기'로 만든 인물: 대화방을 처음 열 때 먼저 인사
@@ -1429,6 +1431,9 @@ export function initTalk(h) {
   render(); renderProfile();
   return {
     charTiles,
+    inRoom: () => !!room,
+    toList() { if (!room) return; saveWho(true); room = null; render(); },
+    refresh: () => render(),
     // 앱을 열 때: 지난번 분석이 도중에 끊겼으면 이어서
     resume() {
       let j = null; try { j = JSON.parse(localStorage.getItem(RESUME_KEY) || 'null'); } catch {}

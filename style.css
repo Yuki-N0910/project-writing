@@ -1076,3 +1076,41 @@ body.typewriter #editor.single .cm-content { padding-bottom: 55vh !important; }
 .ch-pop-ed .note-mini .cm-scroller { font: inherit; font-size: 14.5px; line-height: 1.75; }
 .ch-pop-ed .note-mini .cm-content { padding: 0; caret-color: var(--text); }
 .ch-pop-ed .note-mini.cm-focused { outline: 0; }
+
+/* ───── 1.16.0 Talk 창: ⌘E로 가운데 팝업 (휴대폰은 전체 화면, 오른쪽으로 밀면 뒤로) ───── */
+#talk-pop { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; }
+#talk-pop[hidden] { display: none; }
+.talk-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .22); opacity: 0; transition: opacity 240ms ease-out; }
+.talk-sheet { position: relative; display: flex; flex-direction: column; overflow: hidden;
+  width: min(440px, calc(100vw - 48px)); height: min(720px, calc(100dvh - 96px));
+  background: var(--side); border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .22), 0 2px 8px rgba(0, 0, 0, .08), 0 0 0 1px color-mix(in srgb, var(--text) 10%, transparent); /* 테두리: 어두운 화면에서도 창 가장자리가 보이게 */
+  opacity: 0; transform: scale(.97); transition: opacity 200ms ease-out, transform 340ms cubic-bezier(.32, .72, 0, 1); }
+#talk-pop.on .talk-scrim { opacity: 1; }
+#talk-pop.on .talk-sheet { opacity: 1; transform: none; }
+#talk-pop.closing .talk-sheet { transition-duration: 160ms, 200ms; }
+#talk-pop #talk { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 0; background: transparent; }
+#talk-pop #talk .panel-head { padding: 10px 10px 6px 12px; min-height: 52px; }
+#talk-pop #talk-fold { pointer-events: none; padding-left: 4px; font-size: 15px; font-weight: 600; color: var(--text); }
+#talk-pop #talk-fold .caret { display: none; }
+#talk-pop #talk .talk-title-btn { font-size: 15px; }
+#talk-pop .talk-input-row { padding-bottom: 10px; }
+/* 말풍선 버튼은 휴대폰에서만 (오른쪽 사이드바 버튼 자리). 오른쪽 사이드바는 왼쪽 사이드바의 버튼으로 */
+#btn-talk { display: none !important; }
+@media (max-width: 759px) {
+  #btn-rside { display: none !important; }
+  body:not(.side-open):not(.talk-open) #btn-talk { display: grid !important; }
+  .talk-sheet { width: 100%; height: 100%; border-radius: 0; box-shadow: none; background: var(--bg);
+    padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); opacity: 1; transform: translateX(100%);
+    transition: transform 340ms cubic-bezier(.32, .72, 0, 1); } /* 들어올 때·나갈 때 같은 길(오른쪽) */
+  #talk-pop.closing .talk-sheet { transition-duration: 300ms; }
+  #talk-pop #talk .panel-head { min-height: var(--tap); padding: 0 8px 0 10px; }
+  #talk-pop #talk { will-change: transform; }
+  #talk-pop .talk-row, #talk-pop .talk-swipe .talk-row { background: var(--bg); }
+}
+#talk-pop.swiping .talk-sheet, #talk-pop.swiping #talk { will-change: transform; }
+@media (prefers-reduced-motion: reduce) {
+  .talk-sheet, #talk-pop.on .talk-sheet { transform: none !important; transition: opacity 200ms ease !important; }
+  @media (max-width: 759px) { .talk-sheet { opacity: 0; } #talk-pop.on .talk-sheet { opacity: 1; } }
+}
+@media (prefers-reduced-transparency: reduce) { .talk-scrim { background: rgba(0, 0, 0, .35); } }

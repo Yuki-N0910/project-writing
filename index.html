@@ -125,6 +125,9 @@
 </div>
 <button id="btn-rside" class="side-float right" title="오른쪽 사이드바 열기 (⇧⌘\)" aria-label="오른쪽 사이드바 열기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M12 3.5v13"/></svg></button>
 <button id="btn-side" class="side-float" title="사이드바 열기 (⌘\)" aria-label="사이드바 열기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M8 3.5v13"/></svg></button>
+<!-- Talk: ⌘E(휴대폰은 오른쪽 위 말풍선)로 가운데 팝업. 휴대폰은 전체 화면, 오른쪽으로 밀면 뒤로 -->
+<div id="talk-pop" hidden><div class="talk-scrim"></div><div class="talk-sheet" role="dialog" aria-label="Talk"></div></div>
+<button id="btn-talk" class="side-float right" title="Talk (⌘E)" aria-label="Talk 열기"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M10 3.5c4.1 0 7 2.5 7 5.6s-2.9 5.6-7 5.6c-.8 0-1.5-.1-2.2-.3L4.3 16l.9-3c-1.4-1-2.2-2.4-2.2-3.9 0-3.1 2.9-5.6 7-5.6z"/></svg></button>
 <div id="menu" class="menu" hidden></div>
 <dialog id="modal"><form method="dialog" id="modal-form"></form></dialog>
 <input type="file" id="file-import" accept=".json,application/json" hidden>

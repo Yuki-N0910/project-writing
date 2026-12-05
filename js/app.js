@@ -1306,7 +1306,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.16.0';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1424,11 +1424,11 @@ function applyLayout() {
     const seen = new Set();
     for (const side of ['right', 'left']) {
       const dock = $(side === 'left' ? '#dock-left' : '#dock-right');
-      const want = (saved[side] || []).filter(id => panelEl(id) && !seen.has(id) && seen.add(id));
+      const want = (saved[side] || []).filter(id => id !== 'talk' && panelEl(id) && !seen.has(id) && seen.add(id)); // 1.16.0: Talk는 탭이 아니라 팝업
       const now = [...dock.querySelectorAll(':scope > .panel')].map(p => p.dataset.panel);
       if (want.join() !== now.join()) want.forEach(id => dock.append(panelEl(id))); // 같으면 건드리지 않음 (쓰는 중인 칸 포커스 유지)
     }
-    document.querySelectorAll('.panel').forEach(p => { if (!seen.has(p.dataset.panel) && p.parentElement.id !== 'panel-store') $('#panel-store').append(p); });
+    document.querySelectorAll('.panel:not(#talk)').forEach(p => { if (!seen.has(p.dataset.panel) && p.parentElement.id !== 'panel-store') $('#panel-store').append(p); });
     // 1.9.0: 탭 메뉴(⋯)가 Synopsis에만 있음 → Synopsis가 숨겨져 있으면 오른쪽 사이드바 맨 위로 되돌림
     if (panelEl('synopsis').parentElement.id === 'panel-store') { const d = $('#dock-right'); d.insertBefore(panelEl('synopsis'), d.querySelector(':scope > .panel')); }
     if (Array.isArray(saved.folded)) for (const id of panelIds()) {
@@ -1445,7 +1445,6 @@ function setupPanels() {
   // 접기: AI는 원래 접기 그대로, Synopsis·Treatment(와 직접 만든 구역 탭)도 같은 모양
   wireNotePanel(panelEl('synopsis'), 'writer.synFolded');
   wireNotePanel(panelEl('treatment'), 'writer.trtFolded');
-  wireNotePanel(panelEl('talk'), 'writer.talkFolded');
   $('#chat .panel-more').addEventListener('click', e => { e.stopPropagation(); openPanelMenu(e.currentTarget); });
   // 끌어서 놓은 직후의 클릭은 접기로 받지 않음
   $('#chat-fold').addEventListener('click', e => {
@@ -1455,7 +1454,7 @@ function setupPanels() {
   applyLayout();
 }
 // 탭 목록: 메모 구역(Synopsis, Treatment, 직접 만든 구역) 다음에 Talk, AI
-const panelNames = () => [...noteSections().map(x => [x.panel, x.label]), ['talk', 'Talk'], ['ai', 'AI']];
+const panelNames = () => [...noteSections().map(x => [x.panel, x.label]), ['ai', 'AI']];
 const panelIds = () => panelNames().map(x => x[0]);
 function wireNotePanel(p, key) {
   const fold = (f, user, init) => { p.classList.toggle('folded', f); p.querySelector('.caret').classList.toggle('open', !f); localStorage.setItem(key, f ? '1' : ''); if (!init) updateDocks({ user }); };
@@ -2492,18 +2491,103 @@ makeResizer($('#rz-chat'), { axis: 'y', cssVar: '--chat-h', key: 'writer.chatH',
 makeResizer($('#rz-rside'), { axis: 'x', cssVar: '--rside-w', key: 'writer.rsideW', def: 300, invert: true,
   min: () => 220, max: () => Math.max(240, Math.min(520, innerWidth - 560)), target: () => $('#rside') });
 setupPanels();
+/* ───────────── Talk 창 ─────────────
+   ⌘E(휴대폰은 오른쪽 위 말풍선)로 가운데에 뜨는 팝업. 바깥을 누르거나 ⌘E·Esc로 닫힘.
+   휴대폰은 전체 화면: 오른쪽으로 밀면 대화방 → 목록 → 닫기 (손가락을 따라오고, 놓을 때 속도로 정함).
+   안드로이드 뒤로가기도 같은 순서 (열 때·대화방에 들어갈 때 기록을 남김) */
+const talkPop = (() => {
+  const pop = $('#talk-pop'), sheet = pop.querySelector('.talk-sheet'), scrim = pop.querySelector('.talk-scrim');
+  sheet.append($('#talk')); $('#talk').classList.remove('folded');
+  let depth = 0, ignore = 0, prevRoom = null, menuWasOpen = false, closeT = 0;
+  const isOpen = () => !pop.hidden && !pop.classList.contains('closing');
+  const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const push = () => { window.history.pushState({ talkPop: ++depth }, ''); };
+  const unwind = n => { n = Math.min(n, depth); if (n <= 0) return; depth -= n; ignore++; window.history.go(-n); };
+  function open() {
+    clearTimeout(closeT); pop.classList.remove('closing', 'swiping');
+    if (!pop.hidden) return;
+    pop.hidden = false; document.body.classList.add('talk-open');
+    pop.getBoundingClientRect(); pop.classList.add('on');
+    prevRoom = talk.inRoom() ? 'x' : null; // 대화방이 열린 채로 닫았으면 그 방으로 다시 열림
+    if (narrow()) { push(); if (prevRoom) push(); } // 뒤로: 대화방 → 목록 → 닫기
+    talk.refresh();
+    if (!narrow()) setTimeout(() => (sheet.querySelector('.talk-input') || sheet.querySelector('#talk-body'))?.focus?.({ preventScroll: true }), 30);
+  }
+  function close({ fromHistory = false, instant = false } = {}) {
+    if (pop.hidden || pop.classList.contains('closing')) return;
+    if (!fromHistory) unwind(depth); else depth = 0;
+    document.activeElement?.closest?.('#talk-pop') && document.activeElement.blur();
+    pop.classList.add('closing'); pop.classList.remove('on'); document.body.classList.remove('talk-open');
+    closeT = setTimeout(() => { pop.hidden = true; pop.classList.remove('closing', 'swiping'); sheet.style.transform = ''; scrim.style.opacity = ''; }, instant || reduce() ? 0 : 340);
+  }
+  const toggle = () => (isOpen() ? close() : open());
+  // 대화방에 들어가면 기록 한 단계, 나오면 그 기록을 거둠 (휴대폰만)
+  function roomChanged(id) {
+    const was = prevRoom; prevRoom = id || null;
+    if (!narrow() || !isOpen()) return;
+    if (id && !was) push();
+    else if (!id && was && depth > 1) unwind(1);
+  }
+  addEventListener('popstate', () => {
+    if (ignore) { ignore--; return; }
+    if (!isOpen() || !depth) return;
+    depth--;
+    if (talk.inRoom()) { prevRoom = null; talk.toList(); } else close({ fromHistory: true });
+  });
+  // 바깥(어두운 곳)을 누르면 닫힘. 메뉴가 열려 있던 누름은 메뉴만 닫음
+  addEventListener('pointerdown', () => { menuWasOpen = !$('#menu').hidden; }, true);
+  scrim.addEventListener('click', () => { if (!menuWasOpen) close(); });
+  $('#btn-talk').onclick = () => open();
+
+  // 휴대폰: 오른쪽으로 밀어 뒤로. 대화방이면 목록으로, 목록이면 닫기
+  let sw = null;
+  sheet.addEventListener('touchstart', e => {
+    if (!narrow() || e.touches.length !== 1 || e.target.closest('.talk-pick, input, select')) { sw = null; return; }
+    const t = e.touches[0];
+    sw = { x0: t.clientX, y0: t.clientY, on: false, hist: [[t.clientX, e.timeStamp]] };
+  }, { passive: true });
+  sheet.addEventListener('touchmove', e => {
+    if (!sw) return;
+    const t = e.touches[0], dx = t.clientX - sw.x0, dy = t.clientY - sw.y0;
+    if (!sw.on) {
+      if (Math.hypot(dx, dy) < 10) return;
+      if (dx <= 0 || Math.abs(dy) * 1.2 > Math.abs(dx) || document.querySelector('dialog[open]')) { sw = null; return; } // 세로 스크롤·왼쪽 밀기(삭제)는 그대로
+      sw.on = true; sw.room = talk.inRoom(); sw.w = sheet.getBoundingClientRect().width;
+      sw.el = sw.room ? $('#talk') : sheet;
+      pop.classList.add('swiping'); sw.el.style.transition = 'none'; scrim.style.transition = 'none';
+      document.activeElement?.blur?.();
+    }
+    e.preventDefault();
+    const x = Math.max(0, dx); sw.x = x;
+    sw.el.style.transform = `translateX(${x}px)`;
+    if (!sw.room) scrim.style.opacity = String(1 - x / sw.w);
+    sw.hist.push([t.clientX, e.timeStamp]); if (sw.hist.length > 5) sw.hist.shift();
+  }, { passive: false });
+  const end = () => {
+    const s = sw; sw = null; if (!s?.on) return;
+    const [a, b] = [s.hist[0], s.hist[s.hist.length - 1]], v = (b[0] - a[0]) / Math.max(1, b[1] - a[1]); // px/ms
+    const go = v > 0.3 || (v > -0.3 && s.x > s.w * 0.35); // 빠르게 밀었거나 1/3 넘게 밀었으면
+    const ms = reduce() ? 0 : Math.round(Math.max(160, Math.min(320, (go ? s.w - s.x : s.x) / Math.max(0.8, Math.abs(v))))); // 놓을 때 속도를 이어받음
+    s.el.style.transition = `transform ${ms}ms cubic-bezier(.25, 1, .5, 1)`; scrim.style.transition = `opacity ${ms}ms ease-out`;
+    s.el.style.transform = go ? `translateX(${s.w}px)` : ''; if (!s.room) scrim.style.opacity = go ? '0' : '';
+    setTimeout(() => {
+      pop.classList.remove('swiping'); scrim.style.transition = '';
+      if (go && s.room) { talk.toList(); s.el.style.transition = 'none'; s.el.style.transform = ''; s.el.getBoundingClientRect(); s.el.style.transition = ''; }
+      else if (go) { close({ instant: true }); s.el.style.transition = ''; }
+      else s.el.style.transition = '';
+    }, ms);
+  };
+  sheet.addEventListener('touchend', end); sheet.addEventListener('touchcancel', end);
+  return { open, close, toggle, isOpen, roomChanged };
+})();
+const openTalk = () => talkPop.open();
 // Talk: 작품마다 인물과 대화 (talk.js)
 var talk = initTalk({
   el, $, svgEl, SVG, ICON_CHECK, openMenu, closeMenu, modal, confirmBox, ask, segButtons, noteMiniEditor, openSettings,
   workOf: id => workOf(id === undefined ? ui.selected : id),
   selected: () => ui.selected,
-  showPanel: () => { // 인물을 추가하면 Talk 탭이 보이게
-    const p = panelEl('talk');
-    if (p.parentElement.id === 'panel-store') { const d = $('#dock-right'), ref = panelEl('treatment')?.parentElement === d ? panelEl('treatment').nextElementSibling : null; d.insertBefore(p, ref); }
-    if (p.classList.contains('folded')) foldPanel.talk(false, true);
-    updateDocks({ user: true });
-    if (!rsideOpen() && p.parentElement.id === 'dock-right') setRside(true);
-  },
+  showPanel: () => openTalk(), // 인물을 추가하거나 대화방을 열면 Talk 창이 보이게
+  roomChanged: id => talkPop.roomChanged(id),
 });
 migrateCharacters();
 
@@ -2539,7 +2623,7 @@ $('#scrim').onclick = () => document.body.classList.remove('side-open');
     ? document.body.classList.contains(side === 'left' ? 'side-open' : 'rside-open')
     : !document.body.classList.contains(side === 'left' ? 'side-hidden' : 'rside-hidden');
   addEventListener('touchstart', e => {
-    if (e.touches.length !== 1 || panelDrag) return;
+    if (e.touches.length !== 1 || panelDrag || talkPop.isOpen()) return;
     const t = e.touches[0], side = t.clientX <= EDGE ? 'left' : t.clientX >= innerWidth - EDGE ? 'right' : null;
     if (!side || isOpen(side)) return;
     if (narrow() && (isOpen('left') || isOpen('right'))) return; // 휴대폰: 서랍이 이미 하나 열려 있으면 건너뜀
@@ -2727,6 +2811,7 @@ addEventListener('keydown', e => {
       case 'Backslash': e.preventDefault(); if (e.shiftKey) setRside(!rsideOpen()); else toggleSidebar(); return; // ⌘\ 사이드바, ⇧⌘\ 오른쪽 사이드바
       case 'BracketLeft': e.preventDefault(); stepDocument(-1); return;                      // ⌘[ 이전 문서
       case 'BracketRight': e.preventDefault(); stepDocument(1); return;                      // ⌘] 다음 문서
+      case 'KeyE': if (e.shiftKey) return; e.preventDefault(); talkPop.toggle(); return;     // ⌘E Talk
       case 'KeyJ': e.preventDefault(); if ($('#chat').closest('#rside') && !rsideOpen()) setRside(true); $('#chat-input').focus(); return;                     // ⌘J Claude에게 질문
       case 'Equal': e.preventDefault(); setFontSize(Number(localStorage.getItem('writer.fontSize') || 18) + 1); return; // ⌘+ 글자 크게
       case 'Minus': e.preventDefault(); setFontSize(Number(localStorage.getItem('writer.fontSize') || 18) - 1); return; // ⌘- 글자 작게
@@ -2743,6 +2828,7 @@ addEventListener('keydown', e => {
   }
   if (mod && e.altKey && e.code === 'KeyS') { e.preventDefault(); toggleSidebar(); return; } // ⌥⌘S 사이드바
   if (e.key === 'Escape' && !$('#menu').hidden) { closeMenu(); return; }
+  if (e.key === 'Escape' && talkPop.isOpen() && !document.querySelector('dialog[open]')) { e.preventDefault(); talkPop.close(); return; } // Esc: Talk 창 닫기
   if (inTree && !mod) {
     if ((e.key === 'Backspace' || e.key === 'Delete') && ui.selected) { e.preventDefault(); trashSelected(); }   // ⌫ 휴지통으로
     else if (e.key === 'ArrowUp') { e.preventDefault(); moveSelection(-1); }
@@ -3119,7 +3205,7 @@ const KEY_GROUPS = [
   ['편집', [['작품에서 찾기·바꾸기', '⇧⌘F'], ['찾기·바꾸기', '⌘F'], ['다음 찾기', '⌘G'], ['이전 찾기', '⇧⌘G'], ['실행 취소', '⌘Z'], ['다시 실행', '⇧⌘Z']]],
   ['보기', [['사이드바', '⌘\\'], ['오른쪽 사이드바', '⇧⌘\\'], ['글자 크게', '⌘+'], ['글자 작게', '⌘−'], ['글자 기본', '⌘0']]],
   ['목록에서', [['이름 바꾸기', '↩'], ['휴지통으로', '⌫'], ['방금 지운 것 되돌리기', '⌘Z'], ['본문으로', '⇥']]],
-  ['앱', [['AI에게 질문', '⌘J'], ['설정', '⌘,']]],
+  ['앱', [['Talk', '⌘E'], ['AI에게 질문', '⌘J'], ['설정', '⌘,']]],
 ];
 const keysHud = (() => {
   let node = null, timer = null;
@@ -3236,4 +3322,4 @@ start();
 addEventListener('load', () => setTimeout(resetViewport, 100));
 
 // 테스트용
-window.__writer = { store, sync, ui, flushAll };
+window.__writer = { store, sync, ui, flushAll, talkPop };
