@@ -1037,3 +1037,4 @@ body.typewriter #editor.single .cm-content { padding-bottom: 55vh !important; }
 .talk-auto { flex: none; min-height: 32px; padding: 0 12px; font-size: 13px; color: var(--text); }
 .profile-body > * { flex: none; }
 .panel.folded .talk-body, .panel.folded .profile-body { display: none; }
+.talk-reread { min-height: 36px; padding: 0 14px; font-size: 14px; color: var(--muted); }

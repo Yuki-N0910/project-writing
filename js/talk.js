@@ -8,7 +8,7 @@ import { store } from './store.js';
 import { sync } from './sync.js';
 import { chatPrefs } from './chat.js';
 import { parseChat, serializeChat, msgId } from './talkdata.js';
-import { jo, groupDocs, parseMemo, serializeMemo, parseExtract, collectPeople, reasonOf, coverage } from './talkbook.js';
+import { jo, groupDocs, parseMemo, serializeMemo, parseExtract, collectPeople, reasonOf, coverage, epKey, epLabel } from './talkbook.js';
 
 const API = 'https://api.anthropic.com/v1/messages';
 const KEEP_RECENT = 40;      // 원문 그대로 보내는 최근 메시지 수
@@ -582,8 +582,8 @@ export function initTalk(h) {
     '- 정리 파일 내용만 쓴다. 첫 줄은 바로 "기본"으로 시작하고, 제목 줄이나 작가에게 하는 말·설명·질문은 앞뒤 어디에도 쓰지 않는다.',
     '- 짧게 요약한다. 한 줄은 짧은 한 문장. 예시나 근거가 된 장면은 붙이지 않는다.',
     '- 기본: 나이·학년·직업 등 2~3줄. 외모: 2~3줄.',
-    '- 성격: 4~5줄. 겉으로 드러나는 성격과 숨긴 속마음·비밀이 있으면 여기에 짧게 함께 쓴다.',
-    `- 말투: 존댓말·반말을 누구에게 쓰는지, 말버릇, 어미를 2~3줄로 쓰고, 마지막에 "대표 대사" 줄 아래에 ${name}의 말투가 가장 잘 드러나는 실제 대사 5개 정도를 원문 그대로 따옴표에 넣는다. 누구에게 한 말인지만 짧게 붙인다.`,
+    '- 성격: 5줄 안쪽. 겉으로 드러나는 성격과 숨긴 속마음·비밀이 있으면 여기에 짧게 함께 쓴다.',
+    `- 말투: 존댓말·반말을 누구에게 쓰는지, 말버릇, 어미를 5줄 안쪽으로 쓰고, 마지막에 "대표 대사" 줄 아래에 ${name}의 말투가 가장 잘 드러나는 실제 대사 5개 정도를 원문 그대로 따옴표에 넣는다. 누구에게 한 말인지만 짧게 붙인다.`,
     '- 관계: 인물마다 한 줄. 관계, 지금 상태, 서로 부르는 호칭.',
     '- 원고에 나오지 않는 것은 "나오지 않음"이라고 쓰지 말고 뺀다. 출처(몇 화에서)는 적지 않고 [4화] 같은 표시도 지운다.',
     '- 단, 이야기 중에 바뀐 것(호칭·관계 등)은 언제부터인지 문장으로 적는다. 예: "처음에는 유세린이라는 풀네임으로 부르다가 4화부터 세린이라고 부르기 시작".',
@@ -602,11 +602,22 @@ export function initTalk(h) {
   // 정리 결과를 줄글 파일에 맞게: 마크다운 기호(#, **)를 걷어 냄
   const HEADS = ['기본', '외모', '성격', '말투', '관계', '겪은 일', '속마음·비밀', '속마음', '비밀', '줄거리', '인물 관계'];
   function cleanSummary(t, name) {
-    let lines = t.replace(/^#+\s*/gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^\s*[*•]\s+/gm, '- ').replace(/\s*\[[^\]\n]{1,20}화\]/g, '').split('\n');
+    let lines = t.replace(/^#+\s*/gm, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^\s*[*•]\s+/gm, '- ').replace(/\s*\[(?:[^\]\n]{1,20}화|E[0-9A-Z]{2,6}|프롤로그|에필로그)\]/g, '').split('\n');
     const isHead = l => HEADS.includes(l.trim().replace(/[:：]$/, ''));
     const first = lines.findIndex(isHead); if (first > 0) lines = lines.slice(first); // 제목 줄 등 앞부분 버림
     const cut = lines.findIndex(l => /^\s*(-{3,}|—{2,}|_{3,})\s*$/.test(l)); if (cut > 0) lines = lines.slice(0, cut); // '---' 뒤 설명 버림
     lines = lines.filter(l => !/(원고에|원고에서|본문에)\s*(나오지|언급되지|드러나지|나와 있지)\s*않/.test(l)); // "나오지 않음" 줄
+    // 항목별 줄 수 상한 (지시를 넘겨 써도 여기서 맞춤): 기본·외모 3, 성격 5, 말투 5 + 대표 대사 5
+    const CAP = { 기본: 3, 외모: 3, 성격: 5, 말투: 5, '대표 대사': 5 };
+    let headNow = '', used = 0;
+    lines = lines.filter(l => {
+      const t = l.trim().replace(/[:：]$/, '');
+      if (isHead(l)) { headNow = t; used = 0; return true; }
+      if (headNow === '말투' && /^-?\s*대표 대사\s*[:：]?$/.test(t)) { headNow = '대표 대사'; used = 0; return true; }
+      const item = /^\s*[-•]/.test(l) || (headNow === '대표 대사' && /^\s*["“'‘]/.test(l)); // 대사는 따옴표로만 시작하기도 함
+      if (!item || !(headNow in CAP)) return true;
+      return ++used <= CAP[headNow];
+    });
     return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
   /* ── 원고에서 인물 찾기 · 줄거리 ──
@@ -645,17 +656,18 @@ export function initTalk(h) {
     '아래 네 부분을 이 제목 그대로, 이 순서로 쓴다. 메모 말고 다른 말(인사, 설명, 질문)은 쓰지 않는다. 마크다운 기호는 쓰지 않는다.',
     '[등장]',
     '- 회차마다 나온 인물을 한 줄씩: 회차 | 이름 | 비중 | 대사 | 시점',
-    '- 회차: ‘## ’ 뒤 제목 그대로. 이름: 원고에서 쓰는 가장 완전한 이름(성까지 알면 성까지).',
+    '- 회차: ‘## [E3K9A] 제목’ 줄의 대괄호 속 표시(예: E3K9A)를 그대로 옮겨 쓴다. 제목이나 "1화"로 바꿔 쓰지 않는다. 이름: 원고에서 쓰는 가장 완전한 이름(성까지 알면 성까지). 괄호 설명은 붙이지 않는다.',
+    '- 그 회차에 나오는 인물은 주인공·주요 인물을 빠짐없이 모두 적는다. 회차마다 따로 적는다.',
     '- 비중: 중심(그 회차 사건을 끌고 감) / 주요 / 조연 / 배경(지나가는 인물) / 언급(직접 나오지 않고 말로만 나옴) 중 하나.',
     '- 대사: 많음 / 보통 / 적음 / 없음 중 하나. 시점: 그 회차가 그 인물의 눈으로 서술되면 "시점", 아니면 비움.',
     '[인물]',
     '- 비중이 조연 이상인 인물만. 인물마다 머리줄: @ 이름 | 부르는 이름: (원고에서 주로 불리는 짧은 이름) | 다른 이름: (별명·호칭, 쉼표로) | 성별: 남 / 여 / ?',
-    '- 그 아래 "- "로 시작하는 짧은 줄로, 이 부분에서 알 수 있는 사실만: 나이·직업 등 기본, 외모, 성격, 말투(존댓말·반말, 말버릇), 속마음·비밀, 말투가 잘 드러나는 실제 대사(원문 그대로, 누구에게 한 말인지, 인물마다 최대 3개). 줄 끝에 [회차] 표시.',
+    '- 그 아래 "- "로 시작하는 짧은 줄로, 이 부분에서 알 수 있는 사실만: 나이·직업 등 기본, 외모, 성격, 말투(존댓말·반말, 말버릇), 속마음·비밀, 말투가 잘 드러나는 실제 대사(원문 그대로, 누구에게 한 말인지, 인물마다 최대 3개). 줄 끝에 [E3K9A]처럼 회차 표시.',
     '- 인물마다 8줄 이내. 같은 내용을 되풀이하지 않는다.',
     '[관계]',
-    '- 한 줄에 하나: 이름 → 이름 | 관계·지금 상태·부르는 호칭·감정 [회차]. 서로 같으면 ↔. 바뀐 것은 언제부터인지. 누가 무엇을 모르는지(비밀을 누가 아는지)도 여기에.',
+    '- 한 줄에 하나: 이름 → 이름 | 관계·지금 상태·부르는 호칭·감정 [E3K9A]. 서로 같으면 ↔. 바뀐 것은 언제부터인지. 누가 무엇을 모르는지(비밀을 누가 아는지)도 여기에.',
     '[줄거리]',
-    '- 회차마다 한 줄: 회차: 그 회차에 일어난 중요한 일을 두세 문장으로.',
+    '- 회차마다 한 줄: E3K9A: 그 회차에 일어난 중요한 일을 두세 문장으로.',
   ].join('\n');
   const PLOT = (title, last) => [
     `소설 ‘${title}’의 ‘${last}’까지 줄거리 파일을 쓴다. 회차별 줄거리 메모와 인물 관계 메모를 하나로 정리한다. 지어내지 않는다. 앞뒤가 다르면 나중 것을 따른다.`,
@@ -684,11 +696,13 @@ export function initTalk(h) {
   // [인물] 메모가 없는 인물은 등장 기록(회차·비중·대사)으로라도 정리할 거리를 줌
   const appearNotes = p => [...p.eps].map(([ep, s]) => `- ${ep}: ${s.role}${s.lines && s.lines !== '없음' ? `, 대사 ${s.lines}` : ''}${s.pov ? ', 시점 인물' : ''}`).join('\n');
   const newNotes = p => { const n = personNotes(p, null); return n.trim() ? n : `# 이름\n${[...p.names].join(', ')}\n\n# 등장\n${appearNotes(p)}`; };
-  const personNotes = (p, only) => [
+  let epNames = new Map(); // E… → '12화' (원고 분석마다 채움)
+  const readable = t => t.replace(/\[(E[0-9A-Z]{2,6})\]/g, (m, k) => (epNames.has(k) ? `[${epNames.get(k)}]` : m));
+  const personNotes = (p, only) => readable([
     ...p.notes.map(n => ({ where: n.where, lines: only ? n.lines.filter(l => tagged(l, only)) : n.lines })).filter(n => n.lines.length && (!only || n.where.some(t => only.has(t))))
       .map(n => `# ${n.where.join(', ')}\n${n.lines.join('\n')}`),
     p.rels.length ? `# 관계\n${(only ? p.rels.filter(l => tagged(l, only)) : p.rels).join('\n')}` : '',
-  ].filter(x => x && x !== '# 관계\n').join('\n\n');
+  ].filter(x => x && x !== '# 관계\n').join('\n\n'));
 
   // 1단계: 읽기 (안 읽은 묶음만). 돌려줌: { docs, parts, people } 또는 null(실패·취소)
   async function readBook(w, range) {
@@ -701,7 +715,8 @@ export function initTalk(h) {
     for (const sig of Object.keys(memo.groups)) if (sig.split(',').some(x => { const [id, len] = x.split(':'); const n = store.get(id); return !n || n.deleted || (allLens.has(id) && String(allLens.get(id)) !== len); })) delete memo.groups[sig];
     // 회차 단위로: 이미 읽은 회차는 그대로 쓰고, 안 읽은(또는 고쳐 쓴) 회차만 3만 자 묶음으로 나눠 읽음
     const cov = coverage(memo, full, lens);
-    const freshDocs = new Set(cov.missing.map(d => d.title)); // 이번에 처음 읽는(또는 고쳐 쓴) 회차
+    epNames = new Map(full.map(d => [epKey(d.id), epLabel(d.title)]));
+    const freshDocs = new Set(cov.missing.flatMap(d => [d.title, epKey(d.id)])); // 이번에 처음 읽는(또는 고쳐 쓴) 회차 (제목과 표시 둘 다)
     const todo = groupDocs(cov.missing, id => texts.get(id));
     const ctl = new AbortController();
     const state = { phase: 'read', done: 0, total: todo.length, got: 0, retry: '', ctl, par: READ_PAR, ...timing({ after: 1 }) }; // 읽은 뒤 정리는 보통 한 번에 (인물 8명 + 줄거리를 동시에)
@@ -718,7 +733,8 @@ export function initTalk(h) {
       await putMemo(w, memo); state.done++; tick();
     });
     const parts = coverage(memo, full, lens).parts.map(x => ({ docs: x.docs, sig: x.sig, parsed: parseExtract(x.text, x.docs) }));
-    return { docs: full, parts, people: collectPeople(parts, full.map(d => d.title)), freshDocs, state, ask1, pool };
+    const byTitle = new Map(full.map(d => [d.title, texts.get(d.id)]));
+    return { docs: full, parts, people: collectPeople(parts, full.map(d => d.title), t => byTitle.get(t)), freshDocs, state, ask1, pool };
   }
 
   // 추천 목록: 상위 8명 체크 (이미 있는 인물도 8명에 셈). 돌려줌: 고른 인물 배열 또는 undefined(바깥을 눌러 닫음)
@@ -777,8 +793,8 @@ export function initTalk(h) {
       const plotText = (async () => {
         const top = r.people.slice(0, 12).map(p => p.name !== p.call ? `${p.call}(${p.name})` : p.call).join(', ');
         const input = [`# 주요 인물\n${top}`,
-          `# 회차별 줄거리\n${r.parts.flatMap(x => x.parsed.plot.map(e => `${e.ep}: ${e.text}`)).join('\n')}`,
-          `# 인물 관계 메모\n${[...new Set(r.parts.flatMap(x => x.parsed.rels))].join('\n')}`].join('\n\n');
+          `# 회차별 줄거리\n${r.parts.flatMap(x => x.parsed.plot.map(e => `${epLabel(e.ep)}: ${e.text}`)).join('\n')}`,
+          `# 인물 관계 메모\n${readable([...new Set(r.parts.flatMap(x => x.parsed.rels))].join('\n'))}`].join('\n\n');
         return cleanPlot(await r.ask1(PLOT(store.get(w).title, last), input, 8000));
       })();
       plotText.catch(() => {});
@@ -932,14 +948,19 @@ export function initTalk(h) {
   // 범위 고르고 시작
   async function findDialog(w) {
     const range = { rfrom: null, rto: null };
+    const memo = await getMemo(w), hasMemo = Object.keys(memo.groups).length > 0;
     const go = await modal(done => {
       const pick = rangePicker(w, range, (key, id) => { range[key] = id; });
+      // 전에 읽은 메모가 있으면: 그대로 쓰기(기본, 빠름·무료) 또는 처음부터 다시 읽기
+      const again = hasMemo ? el('button', { type: 'button', class: 'inline-ok talk-reread', text: '처음부터 다시 읽기', onclick: () => done('again') }) : el('span');
       return [el('h3', { text: '원고에서 인물 찾기' }),
         el('p', { class: 'modal-desc', text: '이 범위의 원고를 한 번 읽고, 주요 인물을 추천해요. 고른 인물마다 대화방과 Who is를 만들고, 작품 줄거리와 인물 관계도 정리해요.' }),
         el('div', { class: 'talk-add-row' }, el('span', { class: 'talk-range-lbl', text: '원고' }), ...pick.row), pick.list,
         el('p', { class: 'modal-desc talk-add-desc', text: '끝을 ‘끝까지’로 두면, 나중에 회차가 늘었을 때 이어서 분석할 수 있어요. 원고 분량에 따라 몇 분 걸리고 API 비용이 들어요.' }),
-        el('div', { class: 'talk-find-foot' }, el('span'), el('button', { type: 'button', class: 'inline-ok', text: '읽기 시작', onclick: () => done(true) }))];
+        hasMemo ? el('p', { class: 'modal-desc talk-add-desc', text: '전에 읽은 회차는 다시 읽지 않고 그 메모를 써요. 결과가 이상하면 ‘처음부터 다시 읽기’로 새로 읽을 수 있어요.' }) : null,
+        el('div', { class: 'talk-find-foot' }, again, el('button', { type: 'button', class: 'inline-ok', text: '읽기 시작', onclick: () => done(true) }))].filter(Boolean);
     });
+    if (go === 'again') { await putMemo(w, { groups: {} }); } // 메모를 비우고 처음부터
     if (go) findPeople(w, { range });
   }
   // 줄거리 보기 (Who is처럼 고칠 수 있음)

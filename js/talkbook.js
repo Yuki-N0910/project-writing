@@ -3,6 +3,10 @@
 //  - 묶음마다 Claude가 쓴 메모를 읽어 등장·인물 사실·관계·줄거리로 나눔
 //  - 묶음들의 메모를 합쳐 같은 인물(다른 이름 포함)을 하나로 묶고, 중요도 점수를 매김
 
+// 회차 표시: 제목은 '1 - 그 여자, 뭔가 이상해'처럼 제각각이라 Claude가 다르게 옮겨 적기 쉬움 → 문서마다 짧은 고정 표시 [E…]를 붙여 그대로 옮기게 함
+export const epKey = id => { let h = 0; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return 'E' + h.toString(36).slice(0, 5).toUpperCase(); };
+// 회차를 사람이 읽는 짧은 이름으로: '12 - 미소' → '12화', '프롤로그' → '프롤로그'
+export const epLabel = title => { const m = String(title).match(/^\s*(\d+)(?!\d)/); return m ? `${Number(m[1])}화` : String(title); };
 export const GROUP_CHARS = 30000; // 1.13.0: 60k → 30k (묶음이 작을수록 메모가 짧아 빨리 끝나고, 여러 개를 동시에 읽음)
 
 // 묶음: [{ sig, docs:[{id,title}], text }]. sig는 '문서id:글자수'를 이은 것 (한 문서가 길면 ':조각번호/조각 수'까지)
@@ -11,12 +15,12 @@ export function groupDocs(docs, getText, limit = GROUP_CHARS) {
   const close = () => { if (cur && cur.text.trim()) groups.push(cur); cur = null; };
   for (const d of docs) {
     const body = getText(d.id) || '';
-    const piece = `## ${d.title}\n${body}\n\n`;
+    const piece = `## [${epKey(d.id)}] ${d.title}\n${body}\n\n`;
     if (piece.length > limit) { // 한 회차가 너무 길면 그 회차만 여러 묶음으로
       close();
       const n = Math.ceil(piece.length / limit);
       for (let i = 0, k = 0; i < piece.length; i += limit, k++) {
-        const part = (i ? `## ${d.title} (이어서)\n` : '') + piece.slice(i, i + limit);
+        const part = (i ? `## [${epKey(d.id)}] ${d.title} (이어서)\n` : '') + piece.slice(i, i + limit);
         groups.push({ sig: `${d.id}:${body.length}:${k}/${n}`, docs: [{ id: d.id, title: d.title }], text: part });
       }
       continue;
@@ -60,7 +64,11 @@ export function parseExtract(text, docs = []) {
   let sec = '', person = null;
   const matchEp = raw => {
     const t = clean(raw).replace(/\s*\(이어서\)$/, '');
-    const hit = docs.find(d => d.title === t) || docs.find(d => t && (d.title.startsWith(t) || t.startsWith(d.title)));
+    const key = t.match(/E[0-9A-Z]{2,6}/i)?.[0]?.toUpperCase(); // 고정 표시 [E…]
+    let hit = key && docs.find(d => epKey(d.id) === key);
+    if (!hit) hit = docs.find(d => d.title === t) || docs.find(d => t && (d.title.startsWith(t) || t.startsWith(d.title)));
+    if (!hit) { const n = t.match(/^(\d+)\s*(?:화|회|편|$|[-.\s])/)?.[1]; if (n) hit = docs.find(d => epLabel(d.title) === `${Number(n)}화`); } // '1화' ↔ '1 - 그 여자…'
+    if (!hit && t) hit = docs.find(d => d.title.includes(t) && t.length >= 2); // '프롤로그'
     return hit ? hit.title : null;
   };
   const epOf = raw => matchEp(raw) || docs[0]?.title || clean(raw);
@@ -74,13 +82,14 @@ export function parseExtract(text, docs = []) {
     if (sec === '등장') {
       const f = line.replace(/^[-•*]\s*/, '').replace(/^\|/, '').replace(/\|$/, '').split('|').map(clean); if (f.length < 3 || f[0] === '회차') continue;
       const role = Object.keys(ROLES).find(r => f[2].includes(r)) || '배경';
-      out.seen.push({ ep: epOf(f[0]), name: f[1], role, lines: Object.keys(LINES).find(l => (f[3] || '').includes(l)) || '없음', pov: /시점/.test(f[4] || '') });
+      out.seen.push({ ep: epOf(f[0]), name: f[1].replace(/\s*[(（][^)）]*[)）]\s*/g, '').trim(), role, lines: Object.keys(LINES).find(l => (f[3] || '').includes(l)) || '없음', pov: /시점/.test(f[4] || '') });
     } else if (sec === '인물') {
       if (/^[-•*]?\s*@/.test(line)) {
         const f = line.replace(/^[-•*]?\s*@\s*/, '').split('|').map(clean);
         const field = key => (f.find(x => x.startsWith(key)) || '').replace(key, '').replace(/^[:：]\s*/, '').trim();
         const name = f[0];
-        person = { name, call: field('부르는 이름') || name, aliases: field('다른 이름').split(/[,，、/]/).map(clean).filter(Boolean), gender: field('성별'), notes: [] };
+        const plain = x => clean(x).replace(/\s*[(（][^)）]*[)）]\s*/g, '').trim(); // '톰슨가젤(중학교 때 별명)' → '톰슨가젤'
+        person = { name: plain(name), call: plain(field('부르는 이름')) || plain(name), aliases: field('다른 이름').split(/[,，、/]/).map(plain).filter(Boolean), gender: field('성별'), notes: [] };
         out.people.push(person);
       } else if (person && /^[-•*]/.test(line)) person.notes.push('- ' + line.replace(/^[-•*]\s*/, ''));
     } else if (sec === '관계') {
@@ -96,14 +105,15 @@ export function parseExtract(text, docs = []) {
 
 // 여러 묶음의 메모를 인물별로 합치고 점수 매김
 //  parts: [{ docs:[{id,title}], parsed }] (원고 순서), epTitles: 범위 안 회차 제목 순서
-export function collectPeople(parts, epTitles) {
+//  textOf(title): 그 회차 원고 (있으면 이름이 실제로 나온 회차를 직접 세어 등장 회차 수·점수에 씀 — Claude 표시가 틀려도 정확)
+export function collectPeople(parts, epTitles, textOf = null) {
   const byName = new Map(); const list = [];
   const keyOf = n => byName.get(n);
   const link = (p, n) => { n = clean(n); if (!n || n.length < 2 && !/[A-Za-z]/.test(n) || GENERIC.has(n)) return; if (!byName.has(n)) byName.set(n, p); };
   const mergeInto = (a, b) => { // b를 a에 합침
     if (a === b) return a;
     for (const [k, v] of byName) if (v === b) byName.set(k, a);
-    a.names = new Set([...a.names, ...b.names]); a.calls.push(...b.calls); a.genders.push(...b.genders); a.notes.push(...b.notes);
+    a.names = new Set([...a.names, ...b.names]); a.calls.push(...b.calls); a.genders.push(...b.genders); a.notes.push(...b.notes); a.heads = (a.heads || []).concat(b.heads || []);
     for (const [ep, s] of b.eps) if (!a.eps.has(ep) || ROLES[s.role] > ROLES[a.eps.get(ep).role]) a.eps.set(ep, s);
     list.splice(list.indexOf(b), 1); return a;
   };
@@ -118,7 +128,7 @@ export function collectPeople(parts, epTitles) {
     const where = docs.map(d => d.title);
     for (const x of parsed.people) {
       const p = get([x.name, x.call, ...x.aliases]);
-      p.calls.push(x.call || x.name); if (x.gender) p.genders.push(x.gender);
+      p.calls.push(x.call || x.name); p.heads = (p.heads || []).concat(x.name); if (x.gender) p.genders.push(x.gender);
       if (x.notes.length) p.notes.push({ where, lines: x.notes });
     }
     for (const s of parsed.seen) {
@@ -146,7 +156,8 @@ export function collectPeople(parts, epTitles) {
   const idx = new Map(epTitles.map((t, i) => [t, i]));
   for (const p of list) {
     const count = (arr) => { const m = new Map(); arr.forEach(x => m.set(x, (m.get(x) || 0) + 1)); return [...m].sort((a, b) => b[1] - a[1])[0]?.[0]; };
-    p.name = [...p.names].sort((a, b) => b.length - a.length)[0] || '';
+    // 전체 이름: 인물 머리줄(@ 이름)에 가장 많이 쓰인 이름. 없으면 가장 긴 이름
+    p.name = count((p.heads || []).filter(Boolean)) || [...p.names].sort((a, b) => b.length - a.length)[0] || '';
     // 부르는 이름: 메모에 적힌 것 중 가장 많이 나온 것. 없으면 세 글자 한글 이름은 성을 뺀 두 글자 (강도현 → 도현)
     p.call = count(p.calls) || [...p.names].filter(n => n.length >= 2).sort((a, b) => a.length - b.length).find(n => !given(p.name).length || n.length < p.name.length) || given(p.name)[0] || p.name;
     if (p.call === p.name && given(p.name).length) p.call = given(p.name)[0];
@@ -161,8 +172,12 @@ export function collectPeople(parts, epTitles) {
       if (LINES[s.lines] >= 0.5) talk++;
       maxRole = Math.max(maxRole, ROLES[s.role]);
     }
+    // 원고에서 이름이 실제로 나온 회차를 셈 (호칭·흔한 말은 빼고 두 글자 이상 이름만)
+    let seenIn = 0;
+    if (textOf) { const keys = [...p.names].filter(n => n.length >= 2 && !GENERIC.has(n) && !/\s/.test(n)); if (keys.length) for (const t of epTitles) { const tx = textOf(t) || ''; if (keys.some(k => tx.includes(k))) seenIn++; } }
+    if (seenIn > direct && direct > 0) { score += (seenIn - direct) * 1.2; direct = seenIn; } // Claude가 놓친 회차만큼 더함
     score += direct / N * 10;
-    Object.assign(p, { score, direct, pov, talk, mention, maxRole });
+    Object.assign(p, { score, direct, pov, talk, mention, maxRole, seenIn });
     const names = [...p.names];
     p.rels = allRels.filter(r => names.some(n => n.length >= 2 && r.includes(n)));
   }
