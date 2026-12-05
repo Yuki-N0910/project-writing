@@ -507,7 +507,7 @@ export function initTalk(h) {
         const msgs = [{ role: 'user', content: [{ type: 'text', text: user, cache_control: { type: 'ephemeral' } }] }];
         if (out) msgs.push({ role: 'assistant', content: out.trimEnd() }, { role: 'user', content: CONTINUE });
         let part = '';
-        const stop = await retrying(() => { state.got -= part.length; part = ''; return stream([{ type: 'text', text: system }], msgs, ctl.signal, t => { part += t; state.got += t.length; tick(); }, tokens, model); });
+        const stop = await retrying(() => { state.got -= part.length; part = ''; return stream([{ type: 'text', text: system }], msgs, ctl.signal, t => { part += t; state.got += t.length; tick(); }, tokens, model, true); });
         if (stop === 'refusal') throw new Error('Claude가 이 원고로는 정리를 거절했어요.');
         if (!out) { out = part; } else { const joined = joinCont(out, part); if (joined.length <= out.trimEnd().length) break; out = joined; } // 새로 이어진 게 없으면 그만
         if (stop !== 'max_tokens') break;
@@ -1215,7 +1215,7 @@ export function initTalk(h) {
     await putChat(c, fresh);
   }
 
-  async function stream(system, messages, signal, onText, maxTokens = 1200, model = chatPrefs.model()) {
+  async function stream(system, messages, signal, onText, maxTokens = 1200, model = chatPrefs.model(), noThink = false) {
     const apiError = (status, detail, after) => Object.assign(new Error(
       status === 401 ? 'API 키가 맞지 않아요. 설정 → 연결 키에서 확인해 주세요.' :
       status === 429 ? '요청이 몰렸어요. 잠시 뒤 다시 받아 주세요.' :
@@ -1226,7 +1226,9 @@ export function initTalk(h) {
     let res;
     try {
       res = await fetch(API, { method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-api-key': chatPrefs.key(), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-        body: JSON.stringify({ model, max_tokens: maxTokens, stream: true, system, messages }) });
+        // 원고 분석·정리(Sonnet 5.5)는 미리 생각하지 않게: 기본(적응형 사고, effort high)이면 보이지 않는 생각에 몇 분을 쓰고
+        // 생각도 max_tokens에 들어가 답이 빈 채로 끝나곤 했음. 도구가 없으니 between_tools = 생각 없이 바로 씀
+        body: JSON.stringify({ model, max_tokens: maxTokens, stream: true, system, messages, ...(noThink ? { thinking: { type: 'between_tools' } } : {}) }) });
     } catch (e) { if (e.name === 'AbortError') throw e; throw Object.assign(new Error('인터넷 연결이 끊겨 답을 못 받았어요.'), { retry: true }); }
     if (!res.ok) { let d = ''; try { d = (await res.json()).error?.message || ''; } catch {} throw apiError(res.status, d, +res.headers.get('retry-after') || 0); }
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '', ended = false, stop = '';
