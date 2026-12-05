@@ -32,6 +32,21 @@ const runaway = (text, max = MAX_BUBBLES) => { const p = text.split(/\n\s*\n/).m
 
 const STOP_ICON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="5.5" y="5.5" width="9" height="9" rx="1.6"/></svg>';
 const GENDERS = [['he', 'He'], ['she', 'She'], ['they', 'They']];
+// 길이 한도로 끊긴 답을 이어 받을 때 보내는 말과, 이어 붙이기 (앞부분을 다시 쓰면 겹친 만큼 잘라 냄)
+export const CONTINUE = '앞의 답이 길이 제한으로 중간에 끊겼어. 끊긴 바로 다음 글자부터 이어서 써. 이미 쓴 내용은 다시 쓰지 말고, 인사나 설명 없이 이어지는 내용만.';
+export function joinCont(out, part) {
+  const a = out.trimEnd();
+  let b = part.replace(/^\s*(?:\(?이어서\)?|계속)[:.…\s]*\n/, '');
+  // b의 앞부분이 a의 끝과 겹치면(앞 문장을 다시 쓴 경우) 겹친 만큼 버림
+  const tail = a.slice(-400);
+  for (let n = Math.min(tail.length, b.length); n >= 8; n--) {
+    if (tail.endsWith(b.slice(0, n))) { b = b.slice(n); break; }
+  }
+  // 줄 경계에서 끊겼으면 줄바꿈을 살림
+  const sep = /\n\s*$/.test(out) && !/^\s*\n/.test(b) ? '\n' : '';
+  return a + sep + b;
+}
+
 export const whoLabel = g => (g === 'she' ? 'Who is she?' : g === 'they' ? 'Who are they?' : 'Who is he?');
 
 // Lorelei 얼굴: 처음 필요할 때 한 번만 불러옴 (약 300KB)
@@ -406,14 +421,15 @@ export function initTalk(h) {
     const keep = () => localStorage.setItem(scanKey(c.id), JSON.stringify(saved));
     keep();
     // 길이 한도(max_tokens)에 걸려 잘리면, 쓴 데까지를 이어 받아 끝까지 씀 (1.9.1: 잘린 채 넘어가던 문제)
+    // 1.9.3: 최신 모델은 assistant로 끝나는 요청(prefill)을 거절(400)하므로, 끊긴 답 뒤에 '이어 써' 사용자 메시지를 붙여 보냄
     const ask1 = async (system, user, tokens) => {
       let out = '';
       for (let k = 0; k < 4; k++) {
         const msgs = [{ role: 'user', content: user }];
-        if (out) msgs.push({ role: 'assistant', content: out.trimEnd() });
+        if (out) msgs.push({ role: 'assistant', content: out.trimEnd() }, { role: 'user', content: CONTINUE });
         let part = '';
         const stop = await stream([{ type: 'text', text: system }], msgs, undefined, t => { part += t; }, tokens);
-        out = (out ? out.trimEnd() : '') + part;
+        out = out ? joinCont(out, part) : part;
         if (stop !== 'max_tokens') break;
       }
       return out.trim();
