@@ -106,7 +106,7 @@ const saveHist = () => {
    손가락을 1:1로 따라가고, 놓을 때 속도를 반영해 열림/닫힘을 정함. 끝을 넘어가면 고무줄처럼 저항.
    트랙패드 두 손가락 가로 스크롤(wheel deltaX)로도 열림. 한 번에 한 줄만 열림. */
 const DEL_W = 76;
-const swipe = (() => {
+export const swipe = (() => { // Talk 인물 목록도 같은 방식으로 씀
   let openRow = null, suppress = null;
   const xOf = el => { const m = new DOMMatrixReadOnly(getComputedStyle(el).transform); return m.m41 || 0; };
   const rubber = (over, dim = 120, c = 0.55) => (over * dim * c) / (dim + c * Math.abs(over));
@@ -119,8 +119,8 @@ const swipe = (() => {
     if (x < 0) wrap.classList.add('reveal');
     else wrap._hide = setTimeout(() => wrap.classList.remove('reveal'), anim ? 320 : 0); // 다 닫힌 뒤 숨김
   };
-  const close = (wrap, anim = true) => { if (!wrap) return; place(wrap.querySelector('.chat-sess'), 0, anim); if (openRow === wrap) openRow = null; };
-  const open = wrap => { if (openRow && openRow !== wrap) close(openRow); place(wrap.querySelector('.chat-sess'), -DEL_W, true); openRow = wrap; };
+  const close = (wrap, anim = true) => { if (!wrap) return; place(wrap._row, 0, anim); if (openRow === wrap) openRow = null; };
+  const open = wrap => { if (openRow && openRow !== wrap) close(openRow); place(wrap._row, -DEL_W, true); openRow = wrap; };
   // 다른 곳을 누르면 열린 줄이 닫힘
   document.addEventListener('pointerdown', e => { if (openRow && !openRow.contains(e.target)) close(openRow); }, true);
   const clampX = x => x > 0 ? rubber(x) : x < -DEL_W ? -DEL_W + rubber(x + DEL_W) : x;
@@ -132,6 +132,7 @@ const swipe = (() => {
       return false;
     },
     attach(wrap, row) {
+      wrap._row = row;
       let id = null, sx = 0, sy = 0, base = 0, dir = null, hist = [];
       row.addEventListener('pointerdown', e => {
         if (e.button > 0) return;

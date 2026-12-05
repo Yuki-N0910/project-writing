@@ -1038,3 +1038,8 @@ body.typewriter #editor.single .cm-content { padding-bottom: 55vh !important; }
 .profile-body > * { flex: none; }
 .panel.folded .talk-body, .panel.folded .profile-body { display: none; }
 .talk-reread { min-height: 36px; padding: 0 14px; font-size: 14px; color: var(--muted); }
+/* Talk 인물 목록: AI 대화 목록처럼 왼쪽으로 밀어 삭제 */
+.talk-swipe { border-radius: 10px; }
+.talk-swipe .talk-row { position: relative; z-index: 1; background: var(--side); border-radius: 0; touch-action: pan-y; will-change: transform; }
+.talk-swipe .talk-row.animating { transition: transform 300ms cubic-bezier(.25, 1, .5, 1); }
+@media (prefers-reduced-motion: reduce) { .talk-swipe .talk-row.animating { transition: transform 150ms ease-out; } }

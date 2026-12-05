@@ -6,7 +6,7 @@
 //  - 대화 기록은 드라이브 '작품/Talk/{이름} 대화.json' (기기끼리 메시지 단위로 합침, talkdata.js)
 import { store } from './store.js';
 import { sync } from './sync.js';
-import { chatPrefs } from './chat.js';
+import { chatPrefs, swipe } from './chat.js';
 import { parseChat, serializeChat, msgId } from './talkdata.js';
 import { jo, groupDocs, parseMemo, serializeMemo, parseExtract, collectPeople, reasonOf, coverage, epKey, epLabel } from './talkbook.js';
 
@@ -205,7 +205,8 @@ export function initTalk(h) {
       let preview = last ? last.text : '';
       if (!preview) { const t = (await store.getText(c.id)).split('\n').map(x => x.trim()).find(x => /^-\s*\S/.test(x)); preview = t ? t.replace(/^-\s*/, '') : '대화를 시작해 보세요'; }
       const isBusy = busy.has(c.id);
-      return { c, at: last?.at || new Date(c.createdAt || 0).toISOString(), node: el('button', { type: 'button', class: 'talk-row', 'aria-label': `${c.title}와(과) 대화`, onclick: () => openRoom(c.id) },
+      const wrap = el('div', { class: 'chat-sess-wrap talk-swipe' });
+      return { c, at: last?.at || new Date(c.createdAt || 0).toISOString(), wrap, node: el('button', { type: 'button', class: 'talk-row', 'aria-label': `${c.title}와(과) 대화`, onclick: () => { if (!swipe.consumeClick(wrap)) openRoom(c.id); } },
         face(c, 44),
         el('span', { class: 'talk-row-main' },
           el('span', { class: 'talk-row-top' }, el('b', { class: 'talk-name', text: c.title }), el('span', { class: 'talk-when', text: last ? when(last.at) : '' })),
@@ -214,7 +215,17 @@ export function initTalk(h) {
     }));
     rows.sort((a, b) => (b.at > a.at ? 1 : b.at < a.at ? -1 : 0));
     if (w !== work || room) return;
-    body.replaceChildren(...[top, ...rows.map(r => r.node)].filter(Boolean));
+    // AI 대화 목록처럼: 왼쪽으로 밀면 오른쪽에 '삭제' (인물·Who is·대화가 휴지통으로, 되살릴 수 있음)
+    for (const r of rows) {
+      const del = el('button', { type: 'button', class: 'chat-sess-del', text: '삭제', tabindex: '-1', 'aria-label': `${r.c.title} 삭제` });
+      del.onclick = () => {
+        r.wrap.style.height = r.wrap.offsetHeight + 'px'; r.wrap.offsetHeight;
+        r.wrap.classList.add('removing'); r.wrap.style.height = '0px';
+        setTimeout(async () => { busy.get(r.c.id)?.ctl.abort(); scans.get(r.c.id)?.ctl.abort(); await store.remove(r.c.id); sync.soon(1000); renderList(); renderProfile(); }, 220);
+      };
+      r.wrap.append(del, r.node); swipe.attach(r.wrap, r.node);
+    }
+    body.replaceChildren(...[top, ...rows.map(r => r.wrap)].filter(Boolean));
   }
 
   async function renderRoom() {
