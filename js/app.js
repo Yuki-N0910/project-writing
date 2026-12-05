@@ -1244,7 +1244,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.4.3';
+const APP_VERSION = '1.4.4';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -1462,7 +1462,9 @@ async function deleteNoteSection(name) {
   // 먼저 폴더 메모에서 그 칸을 뺌 (칸 이름을 아는 동안 나눠야 하므로 목록에서 빼기 전에)
   for (const n of store.all().filter(x => x.note && !x.deleted && x.parentId != null)) {
     const t = await store.getText(n.id), parts = splitNote(t);
-    if (parts[id]) parts[above.id] = parts[above.id] ? `${parts[above.id]}\n${parts[id]}` : parts[id]; // 바로 위 칸 끝으로
+    // 바로 위 칸의 마지막 글줄 바로 아래에 바짝 붙임 (사이 빈 줄은 없앰)
+    const moved = (parts[id] || '').replace(/^\s*\n/, '').replace(/\n\s*$/, '');
+    if (moved.trim()) { const up = (parts[above.id] || '').replace(/\n\s*$/, ''); parts[above.id] = up.trim() ? `${up}\n${moved}` : moved; }
     parts[id] = '';
     const next = joinNote(parts);
     if (next !== t) await store.setText(n.id, next);
@@ -1474,7 +1476,14 @@ async function deleteNoteSection(name) {
   if (!document.querySelector('#dock-left > .panel, #dock-right > .panel')) $('#dock-right').append(panelEl('synopsis'));
   updateDocks({ user: true });
   localStorage.setItem('writer.settingsPending', '1'); sync.soon(800);
-  if (ui.segs[0]?.noteFor) openEditor(); // 열린 폴더 화면을 새 칸 목록으로 다시 그림
+  // 열린 폴더 화면은 다시 그리지 않고 그 자리에서 바꿈 (보던 위치 그대로)
+  const seg = ui.segs[0];
+  if (seg?.noteFor && seg.view) {
+    const m = store.noteOf(seg.noteFor), t = m ? await store.getText(m.id) : seg.get();
+    const top = seg.view.scrollDOM.scrollTop;
+    seg.quiet = true; seg.replace(t); seg.quiet = false; seg.saved = t; seg.pending = false;
+    seg.view.scrollDOM.scrollTop = top; stickyNoteHead(seg);
+  }
   synopsis.load();
 }
 const panelLine = el('div', { class: 'drop-line', id: 'panel-line', hidden: '' }); document.body.append(panelLine);
