@@ -82,7 +82,7 @@ export function parseExtract(text, docs = []) {
     if (sec === '등장') {
       const f = line.replace(/^[-•*]\s*/, '').replace(/^\|/, '').replace(/\|$/, '').split('|').map(clean); if (f.length < 3 || f[0] === '회차') continue;
       const role = Object.keys(ROLES).find(r => f[2].includes(r)) || '배경';
-      out.seen.push({ ep: epOf(f[0]), name: f[1].replace(/\s*[(（][^)）]*[)）]\s*/g, '').trim(), role, lines: Object.keys(LINES).find(l => (f[3] || '').includes(l)) || '없음', pov: /시점/.test(f[4] || '') });
+      for (const nm of f[1].split(/\s*(?:[,，、·&\/]|\s와\s|\s및\s)\s*/).map(x => x.replace(/\s*[(（][^)）]*[)）]\s*/g, '').trim()).filter(Boolean)) out.seen.push({ ep: epOf(f[0]), name: nm, role, lines: Object.keys(LINES).find(l => (f[3] || '').includes(l)) || '없음', pov: /시점/.test(f[4] || '') });
     } else if (sec === '인물') {
       if (/^[-•*]?\s*@/.test(line)) {
         const f = line.replace(/^[-•*]?\s*@\s*/, '').split('|').map(clean);
@@ -117,20 +117,36 @@ export function collectPeople(parts, epTitles, textOf = null) {
     for (const [ep, s] of b.eps) if (!a.eps.has(ep) || ROLES[s.role] > ROLES[a.eps.get(ep).role]) a.eps.set(ep, s);
     list.splice(list.indexOf(b), 1); return a;
   };
-  const get = (names) => {
+  const hangul = n => /^[가-힣]+$/.test(n);
+  const given = n => (hangul(n) && n.length === 3 ? [n.slice(1)] : hangul(n) && n.length === 4 ? [n.slice(2), n.slice(1)] : []);
+  const stem = n => (hangul(n) && n.length >= 3 && /[이야아]$/.test(n) ? n.slice(0, -1) : null);
+  const variant = (x, y) => stem(x) === y || stem(y) === x || given(x).includes(y) || given(y).includes(x) || (stem(x) && given(y).includes(stem(x))) || (stem(y) && given(x).includes(stem(y)));
+  // 같은 회차 등장 표에 따로 적힌 두 이름은 서로 다른 사람 → 합치지 않음 (세린·세린이처럼 한쪽이 다른 쪽의 변형이면 예외)
+  const apart = new Set();
+  parts.forEach(({ parsed }) => { const byEp = new Map(); for (const s of parsed.seen) { const k = s.ep; if (!byEp.has(k)) byEp.set(k, new Set()); byEp.get(k).add(clean(s.name)); }
+    for (const set of byEp.values()) for (const x of set) for (const y of set) if (x !== y && !variant(x, y)) apart.add(x + '\u0000' + y); });
+  const clash = (a, b) => [...a.names].some(x => [...b.names].some(y => apart.has(x + '\u0000' + y)));
+  // 이름 → 사람. strong(본이름·부르는 이름)은 같은 사람끼리 합치고, 별칭은 아직 주인이 없을 때만 붙임 (다른 사람 이름이면 버림)
+  const get = (strong, weak = []) => {
     let p = null;
-    for (const n of names) { const hit = keyOf(clean(n)); if (hit) p = p ? mergeInto(p, hit) : hit; }
+    for (const n of strong) { const hit = keyOf(clean(n)); if (hit && hit !== p) { if (p && clash(p, hit)) continue; p = p ? mergeInto(p, hit) : hit; } }
     if (!p) { p = { names: new Set(), calls: [], genders: [], notes: [], eps: new Map(), rels: [] }; list.push(p); }
-    for (const n of names) { if (clean(n)) p.names.add(clean(n)); link(p, n); }
+    for (const n of strong) { const c = clean(n); if (!c) continue; const owner = keyOf(c); if (owner && owner !== p) continue; p.names.add(c); link(p, c); }
+    for (const n of weak) { const c = clean(n); if (!c || (keyOf(c) && keyOf(c) !== p)) continue; p.names.add(c); link(p, c); }
     return p;
   };
+  // 1) 인물 메모의 본이름·부르는 이름 먼저 (모든 묶음), 2) 별칭, 3) 등장 표
   parts.forEach(({ docs, parsed }) => {
     const where = docs.map(d => d.title);
     for (const x of parsed.people) {
-      const p = get([x.name, x.call, ...x.aliases]);
+      const p = get([x.name, x.call]);
       p.calls.push(x.call || x.name); p.heads = (p.heads || []).concat(x.name); if (x.gender) p.genders.push(x.gender);
       if (x.notes.length) p.notes.push({ where, lines: x.notes });
+      x._p = p;
     }
+  });
+  parts.forEach(({ parsed }) => { for (const x of parsed.people) for (const a of x.aliases) { const c = clean(a); if (c && !keyOf(c)) { x._p.names.add(c); link(x._p, c); } } });
+  parts.forEach(({ parsed }) => {
     for (const s of parsed.seen) {
       const p = get([s.name]);
       const prev = p.eps.get(s.ep);
@@ -139,15 +155,14 @@ export function collectPeople(parts, epTitles, textOf = null) {
     }
   });
   // 같은 사람이 다른 이름으로 따로 잡힌 경우 합침: '세린'(성 뺀 이름)·'세린이'(뒤에 '이')가 '유세린' 하나에만 들어맞을 때
-  const hangul = n => /^[가-힣]+$/.test(n);
-  const given = n => (hangul(n) && n.length === 3 ? [n.slice(1)] : hangul(n) && n.length === 4 ? [n.slice(2), n.slice(1)] : []);
-  const stem = n => (hangul(n) && n.length >= 3 && /[이야아]$/.test(n) ? n.slice(0, -1) : null);
   for (let again = true; again;) {
     again = false;
     outer: for (const p of list) for (const n of p.names) {
       const keys = [n, stem(n)].filter(Boolean);
       const hits = list.filter(q => q !== p && [...q.names].some(m => keys.some(k => given(m).includes(k) || m === k || stem(m) === k)));
-      if (hits.length === 1) { mergeInto(hits[0], p); again = true; break outer; }
+      // 맞는 사람이 여럿이어도, 그들끼리도 서로 변형 이름이면(유세린·세린·세린이) 모두 한 사람
+      const allSame = hits.length > 1 && hits.every(a => hits.every(b => a === b || [...a.names].some(x => [...b.names].some(y => x === y || variant(x, y)))));
+      if ((hits.length === 1 || allSame) && hits.every(h => !clash(h, p))) { let into = hits[0]; for (const h of hits.slice(1)) into = mergeInto(into, h); mergeInto(into, p); again = true; break outer; }
     }
   }
   // 관계 줄: 양쪽 이름이 들어 있는 인물에게 붙임
@@ -176,6 +191,7 @@ export function collectPeople(parts, epTitles, textOf = null) {
     let seenIn = 0;
     if (textOf) { const keys = [...p.names].filter(n => n.length >= 2 && !GENERIC.has(n) && !/\s/.test(n)); if (keys.length) for (const t of epTitles) { const tx = textOf(t) || ''; if (keys.some(k => tx.includes(k))) seenIn++; } }
     if (seenIn > direct && direct > 0) { score += (seenIn - direct) * 1.2; direct = seenIn; } // Claude가 놓친 회차만큼 더함
+    else if (direct === 0 && p.notes.length && seenIn > 0) { score += seenIn * 1.5; direct = seenIn; maxRole = 1; } // 메모는 있는데 등장 표에 없던 인물: 원고에 실제로 나온 회차로
     score += direct / N * 10;
     Object.assign(p, { score, direct, pov, talk, mention, maxRole, seenIn });
     const names = [...p.names];
@@ -190,7 +206,7 @@ export function collectPeople(parts, epTitles, textOf = null) {
     p.tie = core.find(c => p.rels.some(r => [...c.names].some(n => n.length >= 2 && r.includes(n))));
   }
   // 거의 안 나온 인물(배경으로 한두 번)은 뺌. 언급만 된 인물은 '언급만'으로 남김
-  return list.filter(p => p.direct > 0 ? !(p.direct <= 1 && p.maxRole === 0) : p.mention >= 2)
+  return list.filter(p => p.notes.length || (p.direct > 0 ? !(p.direct <= 1 && p.maxRole === 0) : p.mention >= 2)) // 메모가 있는 인물은 빼지 않음
     .map(p => ({ ...p, mentionOnly: p.direct === 0 }))
     .sort((a, b) => b.score - a.score);
 }
