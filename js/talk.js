@@ -112,27 +112,42 @@ export function initTalk(h) {
     await store.setText(node.id, text);
     sync.soon(2000);
   }
-  const people = w => { const f = talkFolder(w); return f ? store.children(f.id, { notes: true }).filter(n => n.char) : []; };
+  // 이야기: 범위의 시작 원고로 구분. 시작이 없거나 작품의 첫 회차면 '' (연재 본편). 단편·연작은 시작 원고가 달라 따로 묶임
+  // s를 주면 그 이야기의 인물만
+  const people = (w, s) => { const f = talkFolder(w); return f ? store.children(f.id, { notes: true }).filter(n => n.char && (s === undefined || storyOf(n) === s)) : []; };
   const seen = () => { try { return JSON.parse(localStorage.getItem('writer.talkSeen') || '{}'); } catch { return {}; } };
   const markSeen = (id, at) => { const s = seen(); if (!at || (s[id] && s[id] >= at)) return; s[id] = at; localStorage.setItem('writer.talkSeen', JSON.stringify(s)); };
   const docsOf = w => (w ? store.descendantsDocs(w) : []);
   // 참고 원고: 작품 폴더 바로 안의 문서 중 시작 ~ 끝 (하위 폴더 속 문서는 안 봄). 인물 노드 rfrom·rto (없으면 처음부터·끝까지)
   const workDocs = w => (w ? store.children(w).filter(n => n.type === 'doc') : []);
+  const folderDocs = f => store.children(f).filter(n => n.type === 'doc');
+  function storyKey(w, rfrom) {
+    const d = rfrom && store.get(rfrom); if (!d || d.deleted) return '';
+    return d.parentId === w && workDocs(w)[0]?.id === rfrom ? '' : rfrom;
+  }
+  const storyOf = n => storyKey(workOf(n.id), rangeOf(n).rfrom);
+  // 작품 안의 이야기들 (인물·줄거리가 있는 것), 원고 순서대로 ('' 먼저)
+  function stories(w) {
+    const keys = new Set([...people(w).map(storyOf), ...plots(w).map(storyOf)]);
+    const order = new Map(docsOf(w).map((d, i) => [d.id, i]));
+    return [...keys].sort((a, b) => (a ? order.get(a) ?? 1e9 : -1) - (b ? order.get(b) ?? 1e9 : -1));
+  }
+  const storyName = (w, s) => { const p = plotOf(w, s); return p ? p.title.replace(/ 줄거리$/, '').replace(/ - (.+)까지의$/, '') : s ? docTitle(s) : store.get(w)?.title || ''; };
   function rangeOf(c) {
     // 1.8.1에서 체크로 고른 것 → 첫 문서 ~ 마지막 문서
     if (!c.rfrom && !c.rto) { try { const r = JSON.parse(localStorage.getItem('writer.talkRefs') || '{}')[c.id]; if (Array.isArray(r) && r.length) return { rfrom: r[0], rto: r.at(-1) }; } catch {} }
     return { rfrom: c.rfrom || null, rto: c.rto || null };
   }
-  function pickedDocs(c) {
-    const docs = workDocs(workOf(c.id)), { rfrom, rto } = rangeOf(c);
-    let i0 = rfrom ? docs.findIndex(d => d.id === rfrom) : 0, i1 = rto ? docs.findIndex(d => d.id === rto) : docs.length - 1;
-    if (i0 < 0) i0 = 0; if (i1 < 0) i1 = docs.length - 1;
-    if (i0 > i1) [i0, i1] = [i1, i0];
-    return docs.slice(i0, i1 + 1);
-  }
+  const pickedDocs = c => docsIn(workOf(c.id), rangeOf(c));
   // 시작 ~ 끝 버튼. 누르면 바로 아래에 스크롤 목록이 펼쳐지고, 하나 고르면 닫힘
   function rangePicker(w, init, onChange) {
-    const docs = workDocs(w), val = { ...init };
+    const val = { ...init };
+    // 작품 바로 안의 문서, 그다음 하위 폴더마다 (폴더 이름을 머리줄로)
+    const groups = []; groups.push({ f: w, name: '', docs: workDocs(w) });
+    const walk = (pid, path) => { for (const n of store.children(pid)) if (n.type === 'folder') { const name = path ? `${path} / ${n.title}` : n.title; const ds = folderDocs(n.id); if (ds.length) groups.push({ f: n.id, name, docs: ds }); walk(n.id, name); } };
+    walk(w, '');
+    const folderOf = id => { const d = id && store.get(id); return d && !d.deleted ? d.parentId : w; };
+    const docs = groups.flatMap(g => g.docs);
     const list = el('div', { class: 'talk-pick', role: 'listbox', hidden: '' });
     let open = null;
     const label = key => { const d = val[key] && store.get(val[key]); return d && !d.deleted ? d.title : key === 'rfrom' ? '처음부터' : '끝까지'; };
@@ -145,9 +160,16 @@ export function initTalk(h) {
       bFrom.setAttribute('aria-expanded', String(open === 'rfrom')); bTo.setAttribute('aria-expanded', String(open === 'rto'));
       list.hidden = !open; if (!open) return;
       const cur = val[open] || null;
-      const row = (id, text) => { const on = id === cur; const b = el('button', { type: 'button', role: 'option', 'aria-selected': String(on), class: 'talk-pick-row' + (on ? ' on' : '') + (id ? '' : ' all'), onclick: e => { e.stopPropagation(); val[open] = id; const k = open; open = null; draw(); onChange(k, id); } }, el('span', { class: 'talk-pick-chk' }), el('span', { class: 'talk-pick-name', text })); b.firstChild.innerHTML = check; return b; };
-      list.replaceChildren(row(null, open === 'rfrom' ? '처음부터' : '끝까지'), ...docs.map(d => row(d.id, d.title)));
-      if (!docs.length) list.append(el('p', { class: 'talk-pick-empty', text: '작품 폴더 바로 안에 문서가 없어요.' }));
+      const pick = (k, id) => {
+        const was = folderOf(val.rfrom); val[k] = id;
+        // 다른 폴더(단편)의 원고를 시작으로 고르면 끝도 그 원고로 (한 편짜리가 기본). 끝은 시작과 같은 폴더 안에서만
+        if (k === 'rfrom' && folderOf(id) !== was) { val.rto = id && folderOf(id) !== w ? id : null; onChange('rfrom', id); onChange('rto', val.rto); return; }
+        onChange(k, id);
+      };
+      const row = (id, text) => { const on = id === cur; const b = el('button', { type: 'button', role: 'option', 'aria-selected': String(on), class: 'talk-pick-row' + (on ? ' on' : '') + (id ? '' : ' all'), onclick: e => { e.stopPropagation(); const k = open; open = null; pick(k, id); draw(); } }, el('span', { class: 'talk-pick-chk' }), el('span', { class: 'talk-pick-name', text })); b.firstChild.innerHTML = check; return b; };
+      const shown = open === 'rto' ? groups.filter(g => g.f === folderOf(val.rfrom)) : groups;
+      list.replaceChildren(row(null, open === 'rfrom' ? '처음부터' : '끝까지'), ...shown.flatMap(g => [g.name && open === 'rfrom' ? el('div', { class: 'talk-pick-group', text: g.name }) : null, ...g.docs.map(d => row(d.id, d.title))].filter(Boolean)));
+      if (!docs.length) list.append(el('p', { class: 'talk-pick-empty', text: '작품 안에 문서가 없어요.' }));
       requestAnimationFrame(() => list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }));
     };
     const toggle = key => { open = open === key ? null : key; draw(); };
@@ -225,7 +247,10 @@ export function initTalk(h) {
       };
       r.wrap.append(del, r.node); swipe.attach(r.wrap, r.node);
     }
-    body.replaceChildren(...[top, ...rows.map(r => r.wrap)].filter(Boolean));
+    // 이야기가 여럿(단편·연작)이면 이야기별로 묶음. 하나면 지금처럼 한 목록
+    const ss = stories(w);
+    const parts = ss.length > 1 ? ss.flatMap(st => { const rs = rows.filter(r => storyOf(r.c) === st); return rs.length ? [el('div', { class: 'talk-story-head', text: storyName(w, st) }), ...rs.map(r => r.wrap)] : []; }) : rows.map(r => r.wrap);
+    body.replaceChildren(...[top, ...parts].filter(Boolean));
   }
 
   async function renderRoom() {
@@ -286,7 +311,12 @@ export function initTalk(h) {
       else { const row = el('div', { class: 'talk-msg them' }, prev === 'char' ? el('span', { class: 'talk-av-gap' }) : face(c, 30), el('div', { class: 'talk-typing', 'aria-label': '입력 중' }, el('i'), el('i'), el('i'))); frag.append(row); }
     }
     const f = failed.get(c.id);
-    if (f && !b) frag.append(el('div', { class: 'talk-fail' }, el('span', { text: f }), el('button', { type: 'button', class: 'inline-ok', text: '다시 받기', onclick: () => { failed.delete(c.id); reply(c, { opener: !chat.messages.length }); } })));
+    // 실패: 이유 + 다시 받기. 받다가 끊긴 답은 남겨 두고(사라지지 않게), 다시 받기를 누르면 그 조각을 지우고 새로 받음
+    if (f && !b) frag.append(el('div', { class: 'talk-fail' }, el('span', { text: f.msg || f }), el('button', { type: 'button', class: 'inline-ok', text: '다시 받기', onclick: async () => {
+      failed.delete(c.id);
+      if (f.ids) { const fresh = await getChat(c); fresh.messages = fresh.messages.filter(m => !f.ids.includes(m.id)); await putChat(c, fresh); }
+      reply(c, { opener: !chat.messages.length });
+    } })));
     if (!chat.messages.length && !b) frag.append(el('p', { class: 'syn-empty talk-hint', text: scans.has(c.id) && savedScan(c.id)?.greet
       ? `정리가 끝나면 ${jo(c.title, '이', '가')} 먼저 인사해요. 그 전에 말을 걸어도 돼요.`
       : `${c.title}에게 말을 걸어 보세요. ${whoLabel(c.gender)}에 정리한 내용과 참고 원고를 바탕으로 ${c.title}답게 대답해요.` }));
@@ -651,8 +681,12 @@ export function initTalk(h) {
   const ana = new Map();    // 작품 id → 분석 진행 { phase, done, total, got, retry, ctl }
   const anaErr = new Map(); // 작품 id → 실패 글
   const anaWarn = new Map(); // 작품 id → 끝났지만 일부 인물을 못 정리했을 때
+  const lastRange = new Map(); // 작품 id → 마지막 분석의 범위 (실패 뒤 '다시 하기')
   const tkNode = (w, kind) => { const f = talkFolder(w); return f ? store.children(f.id, { notes: true }).find(n => n.tk === kind && !n.deleted) : null; };
-  const plotOf = w => tkNode(w, 'plot');
+  const plots = w => { const f = talkFolder(w); return f ? store.children(f.id, { notes: true }).filter(n => n.tk === 'plot' && !n.deleted) : []; };
+  const plotOf = (w, s = '') => plots(w).find(p => storyOf(p) === s) || null;
+  // '분석 이어서'의 범위: 본편은 끝까지 늘려서, 단편은 그 범위 그대로
+  const moreOf = p => ({ range: { rfrom: p.rfrom || null, rto: storyOf(p) ? p.rto || null : null }, more: true });
   async function getMemo(w) { const n = tkNode(w, 'memo'); return parseMemo(n ? await store.getText(n.id) : ''); }
   async function putMemo(w, memo) {
     let n = tkNode(w, 'memo');
@@ -661,18 +695,25 @@ export function initTalk(h) {
   }
   // 범위 문서 (rfrom~rto, 없으면 처음부터·끝까지)
   function docsIn(w, { rfrom = null, rto = null } = {}) {
-    const docs = workDocs(w);
+    const d0 = rfrom && store.get(rfrom), base = d0 && !d0.deleted ? d0.parentId : w; // 시작 원고가 있는 폴더 안에서
+    const docs = base === w ? workDocs(w) : folderDocs(base);
     let i0 = rfrom ? docs.findIndex(d => d.id === rfrom) : 0, i1 = rto ? docs.findIndex(d => d.id === rto) : docs.length - 1;
     if (i0 < 0) i0 = 0; if (i1 < 0) i1 = docs.length - 1;
     if (i0 > i1) [i0, i1] = [i1, i0];
     return docs.slice(i0, i1 + 1);
   }
+  // 범위 원고를 읽은 메모만 버림 (다른 이야기·회차 메모는 그대로)
+  async function clearMemo(w, range) {
+    const ids = new Set(docsIn(w, range).map(d => d.id)), memo = await getMemo(w);
+    for (const [sig, g] of Object.entries(memo.groups)) if ((g.docs || sig.split(',').map(x => x.split(':')[0])).some(id => ids.has(id))) delete memo.groups[sig];
+    await putMemo(w, memo);
+  }
   async function textsOf(docs) { const texts = new Map(); for (const d of docs) texts.set(d.id, await store.getText(d.id)); return texts; }
   const lensOf = texts => new Map([...texts].map(([id, t]) => [id, (t || '').length]));
   // 아직 안 읽었거나 바뀐 회차 수 (줄거리 범위 시작 ~ 지금 마지막 회차)
-  async function newEpisodes(w) {
-    const p = plotOf(w); if (!p) return 0;
-    const docs = docsIn(w, { rfrom: p.rfrom, rto: null }), texts = await textsOf(docs);
+  async function newEpisodes(w, s = '') {
+    const p = plotOf(w, s); if (!p) return 0;
+    const docs = docsIn(w, moreOf(p).range), texts = await textsOf(docs);
     return coverage(await getMemo(w), docs.filter(d => (texts.get(d.id) || '').trim()), lensOf(texts)).missing.length;
   }
   const ANALYZE = () => [
@@ -735,7 +776,7 @@ export function initTalk(h) {
     if (!full.length) { anaErr.set(w, docs.length ? '범위의 원고에 아직 내용이 없어요.' : '범위에 문서가 없어요. 작품 폴더 바로 안의 문서만 읽어요.'); return null; }
     const memo = await getMemo(w);
     // 고쳐 쓴 회차·지운 회차의 옛 메모는 버림
-    const allLens = lensOf(await textsOf(workDocs(w)));
+    const allLens = lensOf(await textsOf(docsOf(w)));
     for (const sig of Object.keys(memo.groups)) if (sig.split(',').some(x => { const [id, len] = x.split(':'); const n = store.get(id); return !n || n.deleted || (allLens.has(id) && String(allLens.get(id)) !== len); })) delete memo.groups[sig];
     // 회차 단위로: 이미 읽은 회차는 그대로 쓰고, 안 읽은(또는 고쳐 쓴) 회차만 3만 자 묶음으로 나눠 읽음
     const cov = coverage(memo, full, lens);
@@ -764,17 +805,17 @@ export function initTalk(h) {
   }
 
   // 추천 목록: 상위 8명 체크 (이미 있는 인물도 8명에 셈). 돌려줌: 고른 인물 배열 또는 undefined(바깥을 눌러 닫음)
-  const existingOf = (w, found) => found.map(p => people(w).find(c => p.names.has(c.title) || c.title === p.call) || null);
-  function defaultPicks(w, found, freshOnly) {
-    const existing = existingOf(w, found), shown = found.slice(0, 16);
+  const existingOf = (w, found, s) => found.map(p => people(w, s).find(c => p.names.has(c.title) || c.title === p.call) || null);
+  function defaultPicks(w, found, freshOnly, s) {
+    const existing = existingOf(w, found, s), shown = found.slice(0, 16);
     const picked = new Set(shown.map((p, i) => (i < 8 && !p.mentionOnly && !existing[i] ? i : -1)).filter(i => i >= 0));
     if (freshOnly) for (const i of [...picked]) if (!freshOnly(shown[i])) picked.delete(i); // 이어서: 새로 등장한 인물만 미리 체크
     return picked;
   }
-  function pickPeople(w, found, N, { freshOnly = null } = {}) {
-    const existing = existingOf(w, found);
+  function pickPeople(w, found, N, { freshOnly = null, story = '' } = {}) {
+    const existing = existingOf(w, found, story);
     const shown = found.slice(0, 16);
-    const picked = defaultPicks(w, found, freshOnly);
+    const picked = defaultPicks(w, found, freshOnly, story);
     return modal(done => {
       const count = el('span', { class: 'talk-find-count' });
       const ok = el('button', { type: 'button', class: 'inline-ok talk-find-ok', onclick: () => done(shown.filter((_, i) => picked.has(i))) });
@@ -796,7 +837,7 @@ export function initTalk(h) {
         el('p', { class: 'modal-desc', text: '고른 인물마다 대화방을 만들고 Who is를 정리해요. 줄거리는 고르지 않아도 정리돼요.' }),
         el('div', { class: 'talk-find-list' }, ...rows),
         el('div', { class: 'talk-find-foot' }, count, ok)];
-    }).then(v => (v === undefined ? undefined : v.filter(p => !people(w).some(c => p.names.has(c.title) || c.title === p.call))));
+    }).then(v => (v === undefined ? undefined : v.filter(p => !people(w, story).some(c => p.names.has(c.title) || c.title === p.call))));
   }
   
   // 원고에서 인물 찾기 / 분석 이어서
@@ -805,8 +846,10 @@ export function initTalk(h) {
     if (ana.has(w)) return;
     anaErr.delete(w); anaWarn.delete(w);
     if (!chatPrefs.key()) { anaErr.set(w, '원고를 읽으려면 설정 → 연결 키에 Claude API 키가 필요해요.'); redrawAna(w); return; }
-    let plot = plotOf(w);
+    let plot = plotOf(w, range ? storyKey(w, range.rfrom) : '');
     if (!range) range = plot ? { rfrom: plot.rfrom || null, rto: more ? null : plot.rto || null } : { rfrom: null, rto: null };
+    const story = storyKey(w, range.rfrom); // 이 이야기의 인물·줄거리만 다룸
+    lastRange.set(w, { range, more });
     const release = keepAwake();
     let state = null;
     // 도중에 앱이 꺼지거나 새로고침되면 다음에 열 때 이어서 (읽은 묶음은 메모에 있어 남은 것만 읽음)
@@ -827,17 +870,17 @@ export function initTalk(h) {
         return cleanPlot(await r.ask1(PLOT(store.get(w).title, last), input, 8000));
       })();
       plotText.catch(() => {});
-      const fresh = more ? p => !people(w).some(c => p.names.has(c.title)) && [...p.eps.keys()].every(t => freshTitles.has(t)) : null;
+      const fresh = more ? p => !people(w, story).some(c => p.names.has(c.title)) && [...p.eps.keys()].every(t => freshTitles.has(t)) : null;
       const showList = !more || repick || r.people.some(p => fresh(p) && r.people.indexOf(p) < 8);
       // 목록을 보는 동안, 미리 체크된 인물의 Who is를 미리 정리해 둠 (체크를 풀면 버림)
       const pre = new Map();
-      if (showList) for (const i of defaultPicks(w, r.people, fresh)) {
+      if (showList) for (const i of defaultPicks(w, r.people, fresh, story)) {
         const p = r.people[i], job = r.ask1(COMPOSE(p.call, p.gender), newNotes(p), 6000).then(t => cleanSummary(t, p.call));
         job.catch(() => {}); pre.set(p, job);
       }
-      const chosen = showList ? await pickPeople(w, r.people, N, { freshOnly: fresh }) : [];
+      const chosen = showList ? await pickPeople(w, r.people, N, { freshOnly: fresh, story }) : [];
       // 이미 있는 인물도 이번 분석의 중요도 순서로 (Character Profile 순서)
-      for (const c of people(w)) { const p = r.people.find(p => p.names.has(c.title) || p.call === c.title); const rank = p ? String(r.people.indexOf(p) + 1) : ''; if (p && (c.rank !== rank || (!c.full && p.name !== p.call))) { c.rank = rank; c.full ||= p.name !== p.call ? p.name : ''; await store.save(c, { silent: true }); } }
+      for (const c of people(w, story)) { const p = r.people.find(p => p.names.has(c.title) || p.call === c.title); const rank = p ? String(r.people.indexOf(p) + 1) : ''; if (p && (c.rank !== rank || (!c.full && p.name !== p.call))) { c.rank = rank; c.full ||= p.name !== p.call ? p.name : ''; await store.save(c, { silent: true }); } }
       // 3단계: 대화방 · Who is · 줄거리
       nextPhase(state, 'write'); state.done = 0; state.got = 0;
       const targets = [];
@@ -852,11 +895,12 @@ export function initTalk(h) {
       //  - Who is가 비어 있으면: 언제나 채움 (분석에서 찾았으면 그 메모로, 못 찾았으면 그 이름으로 원고를 따로 읽어서)
       //  - 차 있으면: 이번에 새로 읽은 회차에서 나온 사실만 보탬 (참고 원고 끝이 '끝까지'인 인물만)
       const scanLater = [];
-      for (const c of people(w)) {
+      for (const c of people(w, story)) {
         if (targets.some(t => t.c === c)) continue;
         const p = r.people.find(p => p.names.has(c.title) || p.call === c.title);
         if (!(await store.getText(c.id)).trim()) { if (p) targets.push({ c, p, mode: 'fill' }); else scanLater.push(c); continue; }
-        if (more && !c.rto && p && personNotes(p, freshTitles).replace(/^# 관계\n.*/s, '').trim()) targets.push({ c, p, mode: 'merge' });
+        if (story && more && c.rto !== (range.rto || null)) { c.rto = range.rto || null; await store.save(c, { silent: true }); } // 단편 범위를 늘렸으면 인물도
+        if (more && (!c.rto || story) && p && personNotes(p, freshTitles).replace(/^# 관계\n.*/s, '').trim()) targets.push({ c, p, mode: 'merge' });
       }
       state.total = targets.length + 1; redrawAna(w); if (!room) renderList();
       state.phaseStart = Date.now(); state.par = WRITE_PAR;
@@ -865,8 +909,9 @@ export function initTalk(h) {
         const t0 = Date.now();
         if (t.plot) {
           const text = await plotText;
-          plot = plotOf(w);
-          const title = `${store.get(w).title} - ${last}까지의 줄거리`;
+          plot = plotOf(w, story);
+          const first = r.docs[0].title;
+          const title = story ? `${first === last ? first : `${first} ~ ${last}`} 줄거리` : `${store.get(w).title} - ${last}까지의 줄거리`;
           if (!plot) { const f = await ensureFolder(w); plot = await store.create('doc', f.id, title); plot.tk = 'plot'; }
           else if (plot.title !== title) await store.rename(plot.id, title);
           Object.assign(plot, { rfrom: range.rfrom || null, rto: range.rto || null }); await store.save(plot, { silent: true });
@@ -900,7 +945,7 @@ export function initTalk(h) {
     if (st) {
       return { busy: true, live: 'ana:' + w, text: anaLine(st) };
     }
-    if (err) return { bad: true, text: err, btn: ['다시 하기', () => findPeople(w, { more: !!plotOf(w) })] };
+    if (err) return { bad: true, text: err, btn: ['다시 하기', () => findPeople(w, lastRange.get(w) || { more: !!plotOf(w) })] };
     if (anaWarn.has(w)) return { bad: true, text: anaWarn.get(w) };
     return null;
   }
@@ -913,21 +958,22 @@ export function initTalk(h) {
       else renderList();
       return;
     }
-    const p = plotOf(w);
-    if (p && room === p.id && who?.id === p.id) plotStatus(p);
+    const p = store.get(room);
+    if (p?.tk === 'plot' && who?.id === p.id) plotStatus(p);
   }
 
   // 목록 맨 위: 줄거리 줄 (없으면 '원고에서 인물 찾기')
-  async function findRow(w) {
-    const v = anaView(w), p = plotOf(w);
+  // s: 이야기 (여럿일 때 이야기마다 한 줄). 분석 진행 표시는 첫 이야기 줄에만
+  async function findRow(w, s = '', banner = true) {
+    const v = banner ? anaView(w) : null, p = plotOf(w, s);
     const icon = () => { const i = el('span', { class: 'talk-doc-ic', 'aria-hidden': 'true' }); i.innerHTML = h.SVG.doc; return i; };
     if (v && (v.busy || !p)) return el('div', { class: 'talk-banner talk-list-banner' + (v.bad ? ' bad' : ''), role: 'status' }, ...viewEls(v));
     if (!p) return null; // 인물 찾기는 + → 인물 추가 → 캐릭터 자동 추가에서
-    const fresh = await newEpisodes(w);
+    const fresh = await newEpisodes(w, s);
     const row = el('div', { class: 'talk-plot-row' },
       el('button', { type: 'button', class: 'talk-row talk-find', onclick: () => openRoom(p.id) }, icon(),
-        el('span', { class: 'talk-row-main' }, el('b', { class: 'talk-name', text: '줄거리' }), el('span', { class: 'talk-prev', text: `${upTo(p)}${fresh ? ` · 새 회차 ${fresh}개` : ' · 인물 관계 포함'}` }))),
-      fresh ? el('button', { type: 'button', class: 'inline-ok talk-more', text: '분석 이어서', onclick: () => findPeople(w, { more: true }) }) : null);
+        el('span', { class: 'talk-row-main' }, el('b', { class: 'talk-name', text: '줄거리' }), el('span', { class: 'talk-prev', text: `${s ? (fresh ? '' : '인물 관계 포함') : upTo(p)}${fresh ? `${s ? '' : ' · '}새 회차 ${fresh}개` : s ? '' : ' · 인물 관계 포함'}` }))),
+      fresh ? el('button', { type: 'button', class: 'inline-ok talk-more', text: '분석 이어서', onclick: () => findPeople(w, moreOf(p)) }) : null);
     return v ? el('div', {}, row, el('div', { class: 'talk-banner talk-list-banner bad', role: 'status' }, ...viewEls(v))) : row;
   }
   const upTo = p => (p.title.match(/ - (.+까지)의 줄거리$/) || [])[1] || p.title; // '연재 - 25화까지의 줄거리' → '25화까지'
@@ -941,12 +987,21 @@ export function initTalk(h) {
   function charTiles(host, w) { host._w = w; tileHosts.add(host); drawTiles(host); }
   async function drawTiles(host) {
     const w = host._w, list = ranked(w), seq = (host._seq = (host._seq || 0) + 1);
-    const top = await findRow(w);
+    const tile = c => el('button', { type: 'button', class: 'ch-tile', 'aria-label': `${c.title} ${whoLabel(c.gender)} 보기`, onclick: () => whoPopup(c.id) },
+      face(c, 56), el('span', { class: 'ch-name', text: c.title }), c.full ? el('span', { class: 'ch-full', text: c.full }) : null);
+    const grid = cs => (cs.length ? el('div', { class: 'ch-grid' }, ...cs.map(tile)) : null);
+    const ss = stories(w);
+    let out;
+    if (ss.length > 1) {
+      // 이야기가 여럿이면: 이야기 제목 → 그 이야기의 줄거리 줄 → 인물 타일. 분석 진행 표시는 맨 위에 한 번
+      const v = anaView(w), banner = v ? el('div', { class: 'talk-banner talk-list-banner' + (v.bad ? ' bad' : ''), role: 'status' }, ...viewEls(v)) : null;
+      const secs = await Promise.all(ss.map(async st => [el('div', { class: 'ch-story-head', text: storyName(w, st) }), await findRow(w, st, false), grid(list.filter(c => storyOf(c) === st))]));
+      out = [banner, ...secs.flat()];
+    } else out = [await findRow(w, ss[0] ?? ''), grid(list)];
     if (seq !== host._seq) return;
-    const box = host.closest('.note-chars'); if (box) box.hidden = !list.length && !top;
-    host.replaceChildren(...[top, list.length ? el('div', { class: 'ch-grid' }, ...list.map(c =>
-      el('button', { type: 'button', class: 'ch-tile', 'aria-label': `${c.title} ${whoLabel(c.gender)} 보기`, onclick: () => whoPopup(c.id) },
-        face(c, 56), el('span', { class: 'ch-name', text: c.title }), c.full ? el('span', { class: 'ch-full', text: c.full }) : null))) : null].filter(Boolean));
+    out = out.filter(Boolean);
+    const box = host.closest('.note-chars'); if (box) box.hidden = !out.length;
+    host.replaceChildren(...out);
   }
   function renderProfile() { for (const t of tileHosts) drawTiles(t); } // 화면을 폴더마다 다시 쓰므로 떨어져 있어도 그려 둠
   // 타일 팝업: 얼굴·이름 + Who is 편집 (바깥을 누르면 닫힘). '대화하기'는 Talk 대화방으로
@@ -981,30 +1036,36 @@ export function initTalk(h) {
 
   // 범위 고르고 시작
   async function findDialog(w) {
-    const range = { rfrom: null, rto: null };
-    const memo = await getMemo(w), hasMemo = Object.keys(memo.groups).length > 0;
-    // 범위 안에서 아직 안 읽은(새로 쓰거나 고친) 회차 수
-    const unread = async () => { const docs = docsIn(w, range), texts = await textsOf(docs); return coverage(memo, docs.filter(d => (texts.get(d.id) || '').trim()), lensOf(texts)).missing.length; };
+    // 하위 폴더(단편) 문서를 연 채로 열면 그 원고 한 편이 범위로 미리 채워짐. 연재(작품 바로 안)는 처음부터~끝까지
+    const cur = h.selected?.(), cd = cur && store.get(cur);
+    const range = cd && cd.type === 'doc' && !cd.deleted && cd.parentId !== w && workOf(cur) === w ? { rfrom: cur, rto: cur } : { rfrom: null, rto: null };
+    const memo = await getMemo(w);
+    // 범위 안 회차: 읽은 것·안 읽은(새로 쓰거나 고친) 것
+    const counts = async () => { const docs = docsIn(w, range), texts = await textsOf(docs), full = docs.filter(d => (texts.get(d.id) || '').trim()); const miss = coverage(memo, full, lensOf(texts)).missing.length; return { miss, read: full.length - miss }; };
     const go = await modal(done => {
-      // 전에 읽은 메모가 있으면: '새 회차만 읽기 (n개)' + '처음부터 다시 읽기'. 새 회차가 없으면 다시 읽기만
-      const fresh = el('button', { type: 'button', class: 'inline-ok', text: '읽기 시작', onclick: () => done(true), ...(hasMemo ? { hidden: '' } : {}) });
-      const again = hasMemo ? el('button', { type: 'button', class: 'inline-ok talk-reread', text: '처음부터 다시 읽기', onclick: () => done('again') }) : null;
+      // 이 범위를 전에 읽었으면: '새 회차만 읽기 (n개)' + '처음부터 다시 읽기'. 새 회차가 없으면 다시 읽기만. 안 읽었으면 '읽기 시작'
+      const fresh = el('button', { type: 'button', class: 'inline-ok', text: '읽기 시작', onclick: () => done(true), hidden: '' });
+      const again = el('button', { type: 'button', class: 'inline-ok talk-reread', text: '처음부터 다시 읽기', onclick: () => done('again'), hidden: '' });
+      const note = el('p', { class: 'modal-desc talk-add-desc', text: '‘새 회차만 읽기’는 전에 읽지 않았거나 고쳐 쓴 회차만 읽고, 나머지는 전에 읽은 메모를 써요. ‘처음부터 다시 읽기’는 범위 전체를 새로 읽어요.', hidden: '' });
+      let seq = 0;
       const label = async () => {
-        if (!hasMemo) return;
-        const n = await unread();
-        fresh.textContent = `새 회차만 읽기 (${n}개)`; fresh.hidden = !n;
-        again.classList.toggle('talk-reread', !!n); again.style.marginLeft = n ? '' : 'auto'; // 새 회차가 없으면 다시 읽기가 오른쪽 주 버튼
+        const my = ++seq, { miss, read } = await counts(); if (my !== seq) return;
+        again.hidden = note.hidden = !read;
+        fresh.hidden = !miss && !!read;
+        fresh.textContent = read ? `새 회차만 읽기 (${miss}개)` : '읽기 시작';
+        again.classList.toggle('talk-reread', !!miss); again.style.marginLeft = miss ? '' : 'auto'; // 새 회차가 없으면 다시 읽기가 오른쪽 주 버튼
+        fresh.style.marginLeft = read ? '' : 'auto';
       };
       const pick = rangePicker(w, range, (key, id) => { range[key] = id; label(); });
       label();
       return [el('h3', { text: '원고에서 인물 찾기' }),
-        el('p', { class: 'modal-desc', text: '이 범위의 원고를 한 번 읽고, 주요 인물을 추천해요. 고른 인물마다 대화방과 Who is를 만들고, 작품 줄거리와 인물 관계도 정리해요.' }),
+        el('p', { class: 'modal-desc', text: '이 범위의 원고를 한 번 읽고, 주요 인물을 추천해요. 고른 인물마다 대화방과 Who is를 만들고, 줄거리와 인물 관계도 정리해요.' }),
         el('div', { class: 'talk-add-row' }, el('span', { class: 'talk-range-lbl', text: '원고' }), ...pick.row), pick.list,
-        el('p', { class: 'modal-desc talk-add-desc', text: '끝을 ‘끝까지’로 두면, 나중에 회차가 늘었을 때 이어서 분석할 수 있어요. 원고 분량에 따라 몇 분 걸리고 API 비용이 들어요.' }),
-        hasMemo ? el('p', { class: 'modal-desc talk-add-desc', text: '‘새 회차만 읽기’는 전에 읽지 않았거나 고쳐 쓴 회차만 읽고, 나머지는 전에 읽은 메모를 써요. ‘처음부터 다시 읽기’는 범위 전체를 새로 읽어요.' }) : null,
-        el('div', { class: 'talk-find-foot' }, again, fresh)].filter(Boolean);
+        el('p', { class: 'modal-desc talk-add-desc', text: '시작 원고가 같으면 같은 이야기로 이어서 분석해요. 단편은 시작과 끝을 그 단편으로 고르세요. 원고 분량에 따라 몇 분 걸리고 API 비용이 들어요.' }),
+        note,
+        el('div', { class: 'talk-find-foot' }, again, fresh)];
     });
-    if (go === 'again') { await putMemo(w, { groups: {} }); } // 메모를 비우고 처음부터
+    if (go === 'again') await clearMemo(w, range); // 이 범위 메모만 비우고 처음부터
     if (go) findPeople(w, { range });
   }
   // 줄거리 보기 (Who is처럼 고칠 수 있음)
@@ -1026,7 +1087,7 @@ export function initTalk(h) {
     const st = who?.id === p.id && who.status; if (!st) return;
     const w = workOf(p.id);
     let v = anaView(w);
-    if (!v) { const n = await newEpisodes(w); if (n) v = { text: `새 회차 ${n}개가 아직 반영되지 않았어요`, btn: ['분석 이어서', () => findPeople(w, { more: true })] }; }
+    if (!v) { const n = await newEpisodes(w, storyOf(p)); if (n) v = { text: `새 회차 ${n}개가 아직 반영되지 않았어요`, btn: ['분석 이어서', () => findPeople(w, moreOf(p))] }; }
     st.classList.toggle('bad', !!v?.bad); st.hidden = !v;
     if (v) st.replaceChildren(...viewEls(v));
   }
@@ -1044,7 +1105,7 @@ export function initTalk(h) {
       // 읽어 둔 메모를 버리고 범위 원고를 처음부터 다시 읽음 (결과가 이상할 때)
       act('처음부터 다시 분석', async () => {
         if (!(await confirmBox('처음부터 다시 분석할까요?', '읽어 둔 메모를 버리고 범위의 원고를 처음부터 다시 읽어요. 몇 분 걸리고 API 비용이 들어요. 있는 대화방과 대화는 그대로 두고, Who is에는 새로 찾은 내용을 보태요.', '다시 분석'))) return;
-        await putMemo(w, { groups: {} });
+        await clearMemo(w, { rfrom: p.rfrom || null, rto: p.rto || null });
         findPeople(w, { range: { rfrom: p.rfrom || null, rto: p.rto || null }, more: true, repick: true });
       }));
     openMenu(setBtn, [pop]);
@@ -1111,13 +1172,25 @@ export function initTalk(h) {
     `- 작가가 ${name}에 대해 사실로 말한 설정(가족, 과거, 겪은 일, 습관, 취향, 외모, 관계 등) 중 정리 파일에 없는 것 → "추가 | 항목 | 내용". 항목은 기본, 외모, 성격, 말투, 관계, 겪은 일, 속마음·비밀 중 하나.`,
     `- 정리 파일 내용과 부딪히는 말(예: 정리엔 오빠만 있는데 언니가 있다고 함)은 적지 않는다.`,
     `- 앞으로 일어날 전개·계획(예: "너 나중에 ~하게 될 거야", "다음 화에서 ~한다") → "작가 | 내용".`,
-    `- 질문, 농담, 가정("만약 ~라면"), 감상, 이미 정리에 있는 내용, 작가 자신에 대한 이야기는 적지 않는다.`,
+    `- 질문, 농담, 가정("만약 ~라면"), 감상, 작가 자신에 대한 이야기는 적지 않는다.`,
+    `- 정리 파일(맨 아래 ‘${AUTHOR}’ 포함)에 이미 있는 내용은 표현이 달라도 적지 않는다. 예: ‘거절한다’가 있으면 ‘거절한 상태다’는 적지 않음.`,
     `- 내용은 "- "로 시작하는 짧은 한 문장, 정리 파일 문체(~다)로. 없으면 "없음" 한 단어만.`,
   ].join('\n');
   const authorBlock = t => { const L = (t || '').split('\n'), i = L.findIndex(l => l.trim().replace(/[:：]$/, '') === AUTHOR); return i < 0 ? '' : L.slice(i).join('\n').trim(); };
   const keepAuthor = (old, t) => { const b = authorBlock(old); return b && !authorBlock(t) ? `${t.trim()}\n\n${b}` : t; };
   const stripAuthor = t => { const i = t.split('\n').findIndex(l => l.trim().replace(/[:：]$/, '') === AUTHOR); return i < 0 ? t : t.split('\n').slice(0, i).join('\n').trim(); };
+  // 같은 뜻의 줄: 띄어쓰기·문장부호를 빼고 두 글자씩 겹치는 정도로 (예: '거절한다' / '거절한 상태다')
+  const gram = t => { const x = t.replace(/^-\s*/, '').replace(/[\s.,!?'"“”‘’·…~()\[\]-]/g, ''); const g = new Set(); for (let k = 0; k < x.length - 1; k++) g.add(x.slice(k, k + 2)); return g; };
+  function similar(a, b) {
+    const A = gram(a), B = gram(b); if (!A.size || !B.size) return false;
+    let n = 0; for (const x of A) if (B.has(x)) n++;
+    return n / Math.min(A.size, B.size) >= 0.8; // 짧은 쪽이 거의 다 겹치면 같은 내용
+  }
   function addLines(text, sec, lines) {
+    // 이미 있는 줄(파일 어디든)이나 이번에 넣는 줄과 같은 뜻이면 빼고 넣음
+    const have = text.split('\n').filter(l => /^\s*-\s*\S/.test(l)), keep = [];
+    for (const ln of lines) if (!have.some(h => similar(h, ln)) && !keep.some(k => similar(k, ln))) keep.push(ln);
+    lines = keep; if (!lines.length) return text;
     const L = text.split('\n'), isHead = l => HEADS.includes(l.trim().replace(/[:：]$/, '')) || l.trim().replace(/[:：]$/, '') === AUTHOR;
     let i = L.findIndex(l => l.trim().replace(/[:：]$/, '') === sec);
     if (i < 0) { // 항목이 없으면 새로 (작가 설정은 늘 맨 아래, 다른 항목은 작가 설정 위)
@@ -1133,7 +1206,7 @@ export function initTalk(h) {
   async function learn(c, said) {
     const who0 = (await store.getText(c.id)).trim();
     let out = '';
-    await stream([{ type: 'text', text: LEARN(c.title) }], [{ role: 'user', content: `# ${c.title} 정리\n${stripAuthor(who0) || '(비어 있음)'}\n\n# 작가가 보낸 말\n${said}` }],
+    await stream([{ type: 'text', text: LEARN(c.title) }], [{ role: 'user', content: `# ${c.title} 정리\n${who0 || '(비어 있음)'}\n\n# 작가가 보낸 말\n${said}` }],
       undefined, t => { out += t; }, 600, ANA_MODEL, true);
     const add = [], plan = [];
     for (const raw of out.split('\n')) {
@@ -1146,6 +1219,10 @@ export function initTalk(h) {
     let t = await store.getText(c.id); // 그사이 고쳤을 수 있으니 다시 읽음
     for (const sec of [...new Set(add.map(a => a.sec))]) t = addLines(t, sec, add.filter(a => a.sec === sec).map(a => a.line));
     if (plan.length) t = addLines(t, AUTHOR, plan);
+    const before = await store.getText(c.id);
+    if (t === before) return; // 다 이미 있던 내용
+    const lines0 = new Set(before.split('\n'));
+    for (const arr of [add, plan]) for (let k = arr.length - 1; k >= 0; k--) { const ln = arr[k].line ?? arr[k]; if (lines0.has(ln) || !t.split('\n').includes(ln)) arr.splice(k, 1); } // 알림엔 실제로 넣은 것만
     await store.setText(c.id, t); sync.soon(1500);
     if (who?.id === c.id) who.ed.value = t; // 열려 있는 Who is도 바로
     const chat = await getChat(c);
@@ -1171,7 +1248,7 @@ export function initTalk(h) {
     const book = await bookText(c);
     const name = c.title;
     // 작품 줄거리: 인물이 아는 범위를 넘지 않을 때만 (줄거리 끝 ≤ 인물의 참고 원고 끝)
-    const plot = plotOf(workOf(c.id)), docs = workDocs(workOf(c.id));
+    const plot = plotOf(workOf(c.id), storyOf(c)), docs = docsIn(workOf(c.id), { rfrom: rangeOf(c).rfrom, rto: null });
     const endOf = id => (id ? docs.findIndex(d => d.id === id) : docs.length - 1);
     const plotText = plot && endOf(plot.rto) <= endOf(rangeOf(c).rto) ? (await store.getText(plot.id)).trim() : '';
     const rules = [
@@ -1236,7 +1313,7 @@ export function initTalk(h) {
       await stream(sys, msgs, ctl.signal, t => {
         state.text += t; refreshSoon(c);
         if (runaway(state.text, lenOf(c).bubbles)) { state.cut = true; ctl.abort(); } // 같은 말 되풀이·말풍선 과다 → 그만 받음
-      }, lenOf(c).tokens, c.model || chatPrefs.model()).catch(e => { if (!(state.cut && e.name === 'AbortError')) throw e; });
+      }, lenOf(c).tokens, c.model || chatPrefs.model()).catch(e => { if (!(state.cut && ctl.signal.aborted)) throw e; }); // 끊은 오류 이름이 브라우저마다 달라(사파리) 이름 대신 신호로 봄
       const parts = splitBubbles(state.text, lenOf(c).bubbles);
       if (parts.length) {
         const fresh = await getChat(c), now = Date.now();
@@ -1246,12 +1323,15 @@ export function initTalk(h) {
         summarize(c).catch(() => {});
       } else failed.set(c.id, '답이 비어 있어요.');
     } catch (e) {
-      if (e.name !== 'AbortError') failed.set(c.id, e.message || '답을 못 받았어요.');
-      else if (state.text.trim()) { // 멈춘 데까지는 남김
-        const fresh = await getChat(c);
-        splitBubbles(state.text, lenOf(c).bubbles).forEach((t, i) => fresh.messages.push({ id: msgId(), from: 'char', text: t, at: new Date(Date.now() + i).toISOString() }));
+      // 멈췄거나(정지·되풀이) 받다가 끊겼으면: 받은 데까지는 남김. 끊긴 거면 이유와 다시 받기도
+      const aborted = ctl.signal.aborted, msg = e.message || '답을 못 받았어요.';
+      const parts = state.text.trim() ? splitBubbles(state.text, lenOf(c).bubbles) : [];
+      if (parts.length) {
+        const fresh = await getChat(c), ids = [];
+        parts.forEach((t, i) => { const id = msgId(); ids.push(id); fresh.messages.push({ id, from: 'char', text: t, at: new Date(Date.now() + i).toISOString() }); });
+        if (!aborted) failed.set(c.id, { msg, ids });
         busy.delete(c.id); await putChat(c, fresh);
-      }
+      } else if (!aborted) failed.set(c.id, msg);
     } finally { busy.delete(c.id); refresh(c); }
   }
 

@@ -1306,7 +1306,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.15.0';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -2496,6 +2496,7 @@ setupPanels();
 var talk = initTalk({
   el, $, svgEl, SVG, ICON_CHECK, openMenu, closeMenu, modal, confirmBox, ask, segButtons, noteMiniEditor, openSettings,
   workOf: id => workOf(id === undefined ? ui.selected : id),
+  selected: () => ui.selected,
   showPanel: () => { // 인물을 추가하면 Talk 탭이 보이게
     const p = panelEl('talk');
     if (p.parentElement.id === 'panel-store') { const d = $('#dock-right'), ref = panelEl('treatment')?.parentElement === d ? panelEl('treatment').nextElementSibling : null; d.insertBefore(p, ref); }
