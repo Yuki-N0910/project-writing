@@ -26,7 +26,7 @@ button, .row { transition: transform 100ms ease-out; }
 button:active, .row:active { transform: scale(0.97); }
 @media (prefers-reduced-motion: reduce) { button:active, .row:active { transform: none; } }
 @media (pointer: coarse) { :root { --tap: 44px; } }
-#app { display: flex; position: fixed; inset: 0; }
+#app { display: flex; position: fixed; inset: 0; bottom: calc(-1 * var(--gap, 0px)); } /* --gap: 아이패드 아래 빈 띠 높이 (js fixBottomGap) */
 /* 회전 버그 원인이던 100vh/lvh 고정 높이는 제거. 화면에 딱 붙이고(inset:0), 페이지 자체는 스크롤·확대되지 않게 고정.
    (맨 아래 띠는 html 배경색을 본문색과 같게 해서 이어져 보이게 처리) */
 html, body { overflow: hidden; overscroll-behavior: none; height: 100%; height: 100dvh; }

@@ -1279,7 +1279,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.13.5';
+const APP_VERSION = '1.13.6';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -2597,7 +2597,21 @@ $('#scrim').onclick = () => document.body.classList.remove('side-open');
 // iPadOS 26 버그: 화면 키보드가 닫힌 뒤 화면 높이가 줄어든 채로 남음 → 다시 계산시키기
 let vvTimer = null;
 // 회전하거나 앱으로 돌아왔을 때: 페이지가 밀리거나 확대된 채 남지 않게 원위치
+// iPadOS 홈 화면 앱: 화면은 끝까지인데 페이지 높이만 아래 안전 영역만큼 짧아지는 버그가 있음 (아래 바가 떠 보이고 밑에 빈 띠).
+// 전체 화면일 때 화면 높이와 창 높이 차이를 재서 그만큼 앱을 아래로 늘려 바를 맨 아래에 붙인다. 분할 화면·키보드일 때는 건드리지 않음.
+function fixBottomGap() {
+  let gap = 0;
+  if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) {
+    const land = innerWidth > innerHeight, a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
+    const W = land ? b : a, H = land ? a : b, d = H - innerHeight;
+    if (Math.abs(innerWidth - W) <= 2 && d > 0 && d <= 40) gap = d;
+  }
+  document.documentElement.style.setProperty('--gap', gap + 'px');
+}
+fixBottomGap();
+addEventListener('resize', fixBottomGap);
 function resetViewport() {
+  fixBottomGap();
   window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0;
   // 화면 전체 크기 요소를 한 번 숨겼다 보이면 iPadOS가 화면 높이를 다시 계산함 (높이가 줄어든 채 남는 버그 대책)
   const app = document.getElementById('app'), had = document.activeElement;
