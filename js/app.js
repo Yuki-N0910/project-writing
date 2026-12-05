@@ -1275,7 +1275,7 @@ store.on(async (kind, id) => {
 });
 
 /* ───────────── 동기화 표시 ───────────── */
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 let chat = null;
 const LABEL = { local: '기기에만 저장', syncing: '동기화 중…', synced: '동기화됨', offline: '오프라인', auth: '드라이브 연결 필요', error: '동기화 오류' };
 sync.onStatus(s => {
@@ -2864,7 +2864,8 @@ function ringSvg(p) {
 }
 function renderGoal() {
   const w = workOf(ui.selected);
-  goalBtn.hidden = !w;
+  goalBtn.hidden = true; // 아래 바엔 '오늘 n자'를 따로 두지 않음 → 오른쪽 아래 글자 수를 누르면 목표 창
+  for (const c of [$('#count-doc'), $('#count-total')]) { c.classList.toggle('goal-open', !!w); if (w) { c.setAttribute('role', 'button'); c.tabIndex = 0; c.title = '집필 목표·기록'; } else { c.removeAttribute('role'); c.removeAttribute('tabindex'); c.removeAttribute('title'); } }
   if (!w) return;
   logWork(w, store.folderChars(w));
   const g = goalsOf(w), t = todayWritten(w);
@@ -2875,7 +2876,7 @@ function renderGoal() {
 }
 // 누르면: 이 작품의 하루 목표·회차 목표와 최근 14일
 const goalPop = el('div', { class: 'goal-pop' });
-const gpChart = el('div', { class: 'gp-chart-wrap' });
+const gpChart = el('div', { class: 'gp-chart-wrap' }), gpToday = el('span', { class: 'gp-today' });
 function drawGoalPop(w) {
   const g = goalsOf(w);
   goalPop.dataset.w = w;
@@ -2887,13 +2888,14 @@ function drawGoalPop(w) {
     return el('label', { class: 'gp-row' }, el('span', { class: 'gp-lbl' }, el('span', { text: label }), el('span', { class: 'gp-hint', text: hint })), i, el('span', { class: 'gp-unit', text: '자' }));
   };
   goalPop.replaceChildren(
-    el('div', { class: 'gp-title', text: store.get(w).title }),
+    el('div', { class: 'gp-head' }, el('span', { class: 'gp-title', text: store.get(w).title }), gpToday),
     el('div', { class: 'gp-rows' }, num('daily', '하루 목표', '이 작품에 하루 쓸 양'), num('doc', '회차 목표', '문서 하나의 분량')),
     gpChart);
   drawGoalChart(w);
 }
 function drawGoalChart(w) {
   const g = goalsOf(w);
+  const t0 = todayWritten(w); gpToday.textContent = `오늘 ${fmt(t0)}${g.daily ? ` / ${fmt(g.daily)}` : ''}자`; gpToday.classList.toggle('done', !!g.daily && t0 >= g.daily);
   // 최근 14일 막대 (오늘이 맨 오른쪽)
   const days = [...Array(14)].map((_, k) => localDay(Date.now() - (13 - k) * 864e5));
   const vals = days.map((d, k) => k === 13 ? todayWritten(w) : writtenOn(w, d));
@@ -2908,7 +2910,11 @@ function drawGoalChart(w) {
   gpChart.replaceChildren(chart, el('div', { class: 'gp-days' }, el('span', { text: md(days[0]) }), el('span', { text: '오늘' })),
     el('div', { class: 'gp-sum' }, el('span', { text: `최근 14일 ${fmt(sum)}자` }), streak ? el('span', { text: `${fmt(streak)}일 연속` }) : null));
 }
-goalBtn.onclick = () => { const w = workOf(ui.selected); if (!w) return; drawGoalPop(w); openMenu(goalBtn, [goalPop]); };
+const openGoal = anchor => { const w = workOf(ui.selected); if (!w) return; drawGoalPop(w); openMenu(anchor, [goalPop]); };
+for (const c of [$('#count-doc'), $('#count-total')]) {
+  c.addEventListener('click', () => { if (c.classList.contains('goal-open') && c.textContent) openGoal(c); });
+  c.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && c.classList.contains('goal-open')) { e.preventDefault(); openGoal(c); } });
+}
 
 /* ───────────── ⌘ 길게 누르기: 단축키 창 (아이패드의 단축키 보기와 같은 방식) ─────────────
    하드웨어 키보드의 ⌘만 0.7초 누르고 있으면 가운데에 뜨고, 손을 떼거나 다른 키를 누르면 바로 사라짐. */

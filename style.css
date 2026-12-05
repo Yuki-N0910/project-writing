@@ -781,7 +781,13 @@ body.edge-left .side-float:not(.right), body.edge-right .side-float.right { disp
 .goal-ring { width: 14px; height: 14px; flex: none; }
 #goal.done { color: var(--ok); }
 .menu .goal-pop { width: 280px; padding: 8px 8px 6px; }
-.gp-title { font-size: 13px; font-weight: 600; color: var(--muted); padding: 0 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gp-head { display: flex; align-items: baseline; gap: 8px; padding: 0 4px 8px; }
+.gp-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gp-today { flex: none; font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
+.gp-today.done { color: var(--ok); }
+/* 오른쪽 아래 글자 수: 누르면 목표 창 (작품 안의 문서·폴더일 때) */
+#count-doc.goal-open, #count-total.goal-open { cursor: pointer; padding: 8px 0; }
+@media (hover: hover) { #count-doc.goal-open:hover, #count-total.goal-open:hover { color: var(--text); } }
 .gp-rows { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
 .gp-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; min-height: 48px; }
 .gp-row + .gp-row { border-top: 1px solid var(--line); }
