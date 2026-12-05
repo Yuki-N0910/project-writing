@@ -169,8 +169,8 @@ async function syncIcon(rootId) {
 }
 
 // 기기 사이에 공유할 설정(GitHub 읽기 토큰 등): 드라이브 프로젝트 폴더의 '앱 설정.json'
-const SHARED = ['writer.ghToken', 'writer.apiKey', 'writer.panels', 'writer.noteSections', 'writer.goals', 'writer.writeLog']; // 드라이브 '앱 설정.json'으로 모든 기기에 공유 (탭 배치·작품별 목표·집필 기록 포함)
-const KEEP_LOCAL = new Set(['writer.panels', 'writer.noteSections', 'writer.goals', 'writer.writeLog']); // 드라이브 파일에 아직 없으면 이 기기 값을 지우지 않음
+const SHARED = ['writer.ghToken', 'writer.apiKey', 'writer.panels', 'writer.noteSections', 'writer.goals', 'writer.writeLog', 'writer.talkRefs']; // 드라이브 '앱 설정.json'으로 모든 기기에 공유 (탭 배치·작품별 목표·집필 기록 포함)
+const KEEP_LOCAL = new Set(['writer.panels', 'writer.noteSections', 'writer.goals', 'writer.writeLog', 'writer.talkRefs']); // 드라이브 파일에 아직 없으면 이 기기 값을 지우지 않음
 // 집필 기록은 기기마다 따로 쌓이므로 덮지 않고 합침 (그날 처음 값은 이른 것, 마지막 값은 늦은 것)
 const MERGE = { 'writer.writeLog': (a, b) => { try { return JSON.stringify(mergeLog(JSON.parse(a || '{}'), JSON.parse(b || '{}'))); } catch { return b || a; } } };
 async function syncSettings(rootId) {
