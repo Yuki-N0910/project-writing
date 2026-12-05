@@ -470,7 +470,14 @@ export function initTalk(h) {
     const sp = speeds(), dr = avg(st.dReads) || sp.read, dw = avg(st.dWrites) || sp.write, now = Date.now();
     const rest = Math.max(0, st.total - st.done);
     // 이번 단계에서 하나라도 끝났으면 실제 처리 속도(동시에 읽는 것 포함)로, 아니면 한 번에 셋씩 × 하나 걸리는 시간
-    const phaseLeft = (d) => (st.phaseNew ? rest * (now - st.phaseStart) / st.phaseNew : Math.max(Math.ceil(rest / (st.par || SCAN_PAR)) * d - (now - st.phaseStart), d * 0.2));
+    // 동시에 돌리는 일(pool): 지금 도는 것 중 가장 늦게 끝날 것 + 아직 시작 못 한 것 × 한 번에 par개씩. (끝난 개수로 나누면 동시 처리를 무시해 몇 배로 부풀었음)
+    const phaseLeft = (d) => {
+      if (st.inflight) {
+        const run = [...st.inflight].map(x => Math.max(d - (now - x.t0), d * 0.1));
+        return (run.length ? Math.max(...run) : 0) + Math.ceil((st.queued || 0) / (st.par || SCAN_PAR)) * d;
+      }
+      return st.phaseNew ? rest * (now - st.phaseStart) / st.phaseNew : Math.max(Math.ceil(rest / (st.par || SCAN_PAR)) * d - (now - st.phaseStart), d * 0.2);
+    };
     if (st.phase === 'read') return phaseLeft(dr) + st.after * dw;
     return phaseLeft(dw);
   }
@@ -510,7 +517,13 @@ export function initTalk(h) {
     // 일을 동시에 몇 개씩: 하나가 실패하면 나머지도 멈추고 그 이유를 던짐
     const pool = async (items, n, run) => {
       const todo = [...items];
-      const worker = async () => { while (todo.length && !ctl.signal.aborted) { const it = todo.shift(); await run(it); } };
+      state.inflight = new Set(); state.queued = todo.length;
+      const worker = async () => {
+        while (todo.length && !ctl.signal.aborted) {
+          const it = todo.shift(), tk = { t0: Date.now() }; state.queued = todo.length; state.inflight.add(tk);
+          try { await run(it); } finally { state.inflight.delete(tk); }
+        }
+      };
       await Promise.all(Array.from({ length: Math.min(n, todo.length) }, () => worker().catch(e => { ctl.abort(); throw e; })));
     };
     return { ask1, pool };
@@ -737,7 +750,9 @@ export function initTalk(h) {
     redrawAna(w);
     const { ask1, pool } = asker(state, () => redrawAna(w), tick, ANA_MODEL);
     await pool(todo, READ_PAR, async g => {
-      const t0 = Date.now(), text = await ask1(ANALYZE(), g.text, 8000);
+      const t0 = Date.now(); let text = await ask1(ANALYZE(), g.text, 8000);
+      if (!text.trim() && !ctl.signal.aborted) text = await ask1(ANALYZE(), g.text, 8000); // 빈 답이 오면 한 번 더 (빈 메모가 '읽음'으로 남으면 그 회차가 영영 빠짐)
+      if (!text.trim()) { if (!ctl.signal.aborted) anaWarn.set(w, '원고 일부를 읽지 못했어요. ‘분석 이어서’로 그 부분만 다시 읽을 수 있어요.'); return; }
       state.dReads.push(Date.now() - t0); state.phaseNew++;
       if (ctl.signal.aborted) return;
       memo.groups[g.sig] = { at: Date.now(), docs: g.docs.map(d => d.id), text };
@@ -869,7 +884,7 @@ export function initTalk(h) {
       });
       keepSpeeds(state);
       for (const c of scanLater) scanBook(c); // 분석에서 못 찾은 빈 인물: 그 이름으로 원고를 따로 읽어 정리 (Who is 위에 진행이 보임)
-      if (failedPeople.length) anaWarn.set(w, `정리하지 못한 인물: ${failedPeople.join(', ')}. 그 인물 대화방의 Who is에서 ‘원고에서 정리하기’로 다시 할 수 있어요.`);
+      if (failedPeople.length) anaWarn.set(w, (anaWarn.get(w) ? anaWarn.get(w) + ' ' : '') + `정리하지 못한 인물: ${failedPeople.join(', ')}. 그 인물 대화방의 Who is에서 ‘원고에서 정리하기’로 다시 할 수 있어요.`);
       sync.soon(1000);
       h.placeProfile?.(); // 처음 분석이 끝나면 Character Profile 탭이 생김
     } catch (e) {

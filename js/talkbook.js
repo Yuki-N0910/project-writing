@@ -227,7 +227,7 @@ export function reasonOf(p, N) {
 //  돌려줌: { parts: [{ sig, docs:[{id,title}], text }] (원고 순서), missing: [문서] }
 export function coverage(memo, docs, lens) {
   const inRange = new Map(docs.map((d, i) => [d.id, i]));
-  const entries = Object.entries(memo.groups || {}).filter(([, v]) => v && v.text != null).sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
+  const entries = Object.entries(memo.groups || {}).filter(([, v]) => v && v.text && v.text.trim()) // 빈 메모(읽기 실패)는 안 읽은 것으로.sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
   const parse = sig => sig.split(',').map(x => { const [id, len, kn] = x.split(':'); const [k, n] = (kn || '').split('/'); return { id, len, k, n: Number(n) || 0 }; });
   const used = new Map(), missing = [];
   for (const d of docs) {
