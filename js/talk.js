@@ -980,16 +980,26 @@ export function initTalk(h) {
   async function findDialog(w) {
     const range = { rfrom: null, rto: null };
     const memo = await getMemo(w), hasMemo = Object.keys(memo.groups).length > 0;
+    // 범위 안에서 아직 안 읽은(새로 쓰거나 고친) 회차 수
+    const unread = async () => { const docs = docsIn(w, range), texts = await textsOf(docs); return coverage(memo, docs.filter(d => (texts.get(d.id) || '').trim()), lensOf(texts)).missing.length; };
     const go = await modal(done => {
-      const pick = rangePicker(w, range, (key, id) => { range[key] = id; });
-      // 전에 읽은 메모가 있으면: 그대로 쓰기(기본, 빠름·무료) 또는 처음부터 다시 읽기
-      const again = hasMemo ? el('button', { type: 'button', class: 'inline-ok talk-reread', text: '처음부터 다시 읽기', onclick: () => done('again') }) : el('span');
+      // 전에 읽은 메모가 있으면: '새 회차만 읽기 (n개)' + '처음부터 다시 읽기'. 새 회차가 없으면 다시 읽기만
+      const fresh = el('button', { type: 'button', class: 'inline-ok', text: '읽기 시작', onclick: () => done(true), ...(hasMemo ? { hidden: '' } : {}) });
+      const again = hasMemo ? el('button', { type: 'button', class: 'inline-ok talk-reread', text: '처음부터 다시 읽기', onclick: () => done('again') }) : null;
+      const label = async () => {
+        if (!hasMemo) return;
+        const n = await unread();
+        fresh.textContent = `새 회차만 읽기 (${n}개)`; fresh.hidden = !n;
+        again.classList.toggle('talk-reread', !!n); again.style.marginLeft = n ? '' : 'auto'; // 새 회차가 없으면 다시 읽기가 오른쪽 주 버튼
+      };
+      const pick = rangePicker(w, range, (key, id) => { range[key] = id; label(); });
+      label();
       return [el('h3', { text: '원고에서 인물 찾기' }),
         el('p', { class: 'modal-desc', text: '이 범위의 원고를 한 번 읽고, 주요 인물을 추천해요. 고른 인물마다 대화방과 Who is를 만들고, 작품 줄거리와 인물 관계도 정리해요.' }),
         el('div', { class: 'talk-add-row' }, el('span', { class: 'talk-range-lbl', text: '원고' }), ...pick.row), pick.list,
         el('p', { class: 'modal-desc talk-add-desc', text: '끝을 ‘끝까지’로 두면, 나중에 회차가 늘었을 때 이어서 분석할 수 있어요. 원고 분량에 따라 몇 분 걸리고 API 비용이 들어요.' }),
-        hasMemo ? el('p', { class: 'modal-desc talk-add-desc', text: '전에 읽은 회차는 다시 읽지 않고 그 메모를 써요. 결과가 이상하면 ‘처음부터 다시 읽기’로 새로 읽을 수 있어요.' }) : null,
-        el('div', { class: 'talk-find-foot' }, again, el('button', { type: 'button', class: 'inline-ok', text: '읽기 시작', onclick: () => done(true) }))].filter(Boolean);
+        hasMemo ? el('p', { class: 'modal-desc talk-add-desc', text: '‘새 회차만 읽기’는 전에 읽지 않았거나 고쳐 쓴 회차만 읽고, 나머지는 전에 읽은 메모를 써요. ‘처음부터 다시 읽기’는 범위 전체를 새로 읽어요.' }) : null,
+        el('div', { class: 'talk-find-foot' }, again, fresh)].filter(Boolean);
     });
     if (go === 'again') { await putMemo(w, { groups: {} }); } // 메모를 비우고 처음부터
     if (go) findPeople(w, { range });
